@@ -180,3 +180,12 @@ replace github.com/metacubex/http => ./third_party/metacubex-http
 // cache it never consults; the snapshot bounds the one and skips the other where the
 // tunnel asks for it.
 replace github.com/enfein/mieru/v3 => ./third_party/mieru
+
+// The pinned MetaCubeX Tailscale fork is stuck at upstream v1.102.3 (Aug 2026), which
+// triggers Tailscale security-update warnings and lacks v1.106's post-quantum hybrid
+// WireGuard handshakes. These snapshots upgrade both modules to upstream Tailscale
+// v1.106.4 and tailscale/wireguard-go@5d2f71d36889 while preserving MetaCubeX's
+// tsnet embedding hooks and feature omissions.
+replace github.com/metacubex/tailscale => ./third_party/tailscale
+
+replace github.com/metacubex/tailscale-wireguard-go => ./third_party/tailscale-wireguard-go

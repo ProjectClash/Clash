@@ -188,3 +188,10 @@ replace github.com/metacubex/http => ../../third_party/metacubex-http
 // cache it never consults; the snapshot bounds the one and skips the other where the
 // tunnel asks for it.
 replace github.com/enfein/mieru/v3 => ../../third_party/mieru
+
+// Upgrade the embedded Tailscale stack to upstream v1.106.4 and
+// tailscale/wireguard-go@5d2f71d36889; replacements are not inherited through
+// the local root module replacement above.
+replace github.com/metacubex/tailscale => ../../third_party/tailscale
+
+replace github.com/metacubex/tailscale-wireguard-go => ../../third_party/tailscale-wireguard-go
