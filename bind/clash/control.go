@@ -60,12 +60,9 @@ func mustStatusRanges(spec string) utils.IntRanges[uint16] {
 }
 
 func URLTest(name, url string) int32 {
-	proxy, ok := lookupRunningProxy(name)
+	proxy, ok := lookupNode(name)
 	if !ok {
-		proxy, ok = proxyFromProviders(name)
-		if !ok {
-			return -1
-		}
+		return -1
 	}
 	return urlTestDelay(proxy, url)
 }
@@ -79,6 +76,13 @@ func proxyFromProviders(name string) (C.Proxy, bool) {
 		found = proxy
 	}
 	return found, found != nil
+}
+
+func lookupNode(name string) (C.Proxy, bool) {
+	if proxy, ok := lookupRunningProxy(name); ok {
+		return proxy, true
+	}
+	return proxyFromProviders(name)
 }
 
 func urlTestDelay(proxy C.Proxy, url string) int32 {

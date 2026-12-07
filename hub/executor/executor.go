@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 	_ "unsafe"
 
@@ -426,9 +427,19 @@ func updateUpdater(cfg *config.Config) {
 	updater.SetGeoUpdateInterval(general.GeoUpdateInterval)
 
 	controller := cfg.Controller
-	updater.DefaultUiUpdater = updater.NewUiUpdater(controller.ExternalUI, controller.ExternalUIURL, controller.ExternalUIName)
-	updater.DefaultUiUpdater.AutoDownloadUI()
+	ui := updater.NewUiUpdater(controller.ExternalUI, controller.ExternalUIURL, controller.ExternalUIName)
+	updater.DefaultUiUpdater = ui
+	if !externalUIDownloading.CompareAndSwap(false, true) {
+		log.Infoln("External UI: a download is already under way")
+		return
+	}
+	go func() {
+		defer externalUIDownloading.Store(false)
+		ui.AutoDownloadUI()
+	}()
 }
+
+var externalUIDownloading atomic.Bool
 
 //go:linkname temporaryUpdateGeneral github.com/ProjectClash/Clash/config.temporaryUpdateGeneral
 func temporaryUpdateGeneral(general *config.General) func() {

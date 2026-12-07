@@ -178,7 +178,7 @@ func runFetchThrough(ctx context.Context, fetch fetchThroughRequest) fetchThroug
 }
 
 func fetchThroughLookup(ctx context.Context, fetch fetchThroughRequest) fetchThroughAnswer {
-	proxy, ok := tunnel.LookupProxy(fetch.Proxy)
+	proxy, ok := lookupNode(fetch.Proxy)
 	if !ok {
 		return fetchThroughFailure(fetchThroughNotFound, nil, fmt.Errorf("clash: fetch through %s: proxy %s not found", fetch.URL, fetch.Proxy))
 	}

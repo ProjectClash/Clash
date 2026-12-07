@@ -427,7 +427,7 @@ func validateSTUNOutbound(outbound string) error {
 	if outbound == "" {
 		return nil
 	}
-	proxy, exists := lookupRunningProxy(outbound)
+	proxy, exists := lookupNode(outbound)
 	if !exists {
 		return errors.New("clash: selected STUN outbound was not found")
 	}
@@ -442,7 +442,7 @@ func dialSTUNThroughCore(ctx context.Context, endpoint, outbound string) (net.Pa
 	if outbound == "" {
 		dialer = tunnel.NewDNSDialer(resolver.DefaultResolver, nil, tunnel.DnsRespectRules)
 	} else {
-		proxy, _ := lookupRunningProxy(outbound)
+		proxy, _ := lookupNode(outbound)
 		dialer = tunnel.NewDNSDialer(resolver.DefaultResolver, proxy, "")
 	}
 	connection, err := dialer.ListenPacket(ctx, "udp", endpoint)

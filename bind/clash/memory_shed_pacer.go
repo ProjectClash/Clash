@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	shedPaceRate    = 8
-	shedPaceBurst   = 8
+	shedPaceRate    = 16
+	shedPaceBurst   = 32
 	shedPaceMaxWait = 5 * time.Second
 )
 

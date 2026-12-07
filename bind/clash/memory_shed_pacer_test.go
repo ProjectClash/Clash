@@ -154,3 +154,37 @@ func TestACappedWaitLeavesNoDebt(t *testing.T) {
 		t.Fatalf("a session %v after the burst waited %v; the burst's capped sessions left a debt", shedPaceMaxWait+time.Second, (*waits)[0])
 	}
 }
+
+func TestLayerTwoLetsAColdStartsFirstTwoSecondsGoWithinThem(t *testing.T) {
+	pacer, waits := instantPacer()
+	pacer.setActive(true)
+	const coldStart = 47
+	for i := 0; i < coldStart; i++ {
+		pacer.wait(context.Background(), C.TCP)
+	}
+	var late int
+	var longest time.Duration
+	for _, wait := range *waits {
+		if wait > 2*time.Second {
+			late++
+		}
+		if wait > longest {
+			longest = wait
+		}
+	}
+	if late > 0 {
+		t.Fatalf("of a cold start's %d connections %d waited, %d of them past 2 s (the longest %v): its app gives up on them",
+			coldStart, len(*waits), late, longest)
+	}
+}
+
+func TestLayerTwoStillGivesLayerThreeItsPolls(t *testing.T) {
+	const flow = 57 << 10
+	const gap = 5 << 20
+	burst := int64(shedPaceBurst) * flow
+	perSecond := int64(shedPaceRate) * flow
+	seconds := float64(gap-burst) / float64(perSecond)
+	if seconds < 3 {
+		t.Fatalf("new sessions alone cross from layer 2 to layer 3 in %.1f s (%d at once, %d a second)", seconds, shedPaceBurst, shedPaceRate)
+	}
+}
