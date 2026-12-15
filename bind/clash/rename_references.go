@@ -114,6 +114,9 @@ func renameReferences(original, kind, oldName, newName string) (string, int, err
 	if yamlEditSurgeryFault != nil {
 		edited = yamlEditSurgeryFault(edited)
 	}
+	if !lineEndsAre(edited, document.eol) {
+		return "", 0, refuseEdit("unsupportedStyle", "the text uses carriage returns")
+	}
 	after, err := parseYAMLForCheck(edited)
 	if err != nil {
 		return "", 0, refuseEdit("unsafeEdit", "the edited text does not parse: %v", err)

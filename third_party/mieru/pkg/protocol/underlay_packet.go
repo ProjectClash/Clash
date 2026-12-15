@@ -120,6 +120,7 @@ func (u *PacketUnderlay) Close() error {
 	u.sessionCleanTicker.Stop()
 	u.conn.SetReadDeadline(time.Now())
 	u.baseUnderlay.Close()
+	u.conn.SetReadDeadline(time.Now())
 	return nil
 }
 
@@ -173,6 +174,7 @@ func (u *PacketUnderlay) RunEventLoop(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			u.Close()
 			u.cleanSessions()
 			return nil
 		case <-u.done:
@@ -255,6 +257,14 @@ func (u *PacketUnderlay) onOpenSessionRequest(seg *segment, remoteAddr net.Addr)
 		return stderror.ErrInvalidOperation
 	}
 
+	u.closeMutex.Lock()
+	defer u.closeMutex.Unlock()
+	select {
+	case <-u.done:
+		return io.ErrClosedPipe
+	default:
+	}
+
 	sessionID := seg.metadata.(*sessionStruct).sessionID
 	if sessionID == 0 {
 		return fmt.Errorf("reserved session ID %d is used", sessionID)
@@ -263,6 +273,9 @@ func (u *PacketUnderlay) onOpenSessionRequest(seg *segment, remoteAddr net.Addr)
 	if found {
 		log.Debugf("%v received openSessionRequest, but session ID %d is already used", u, sessionID)
 		return nil
+	}
+	if len(u.readySessions) == cap(u.readySessions) {
+		return fmt.Errorf("session accept backlog is full: %w", stderror.ErrNotReady)
 	}
 	session := newSessionWithServerUserPolicy(sessionID, false, u.MTU(), seg.serverUserPolicy, nil, u.trafficPattern)
 	if err := u.AddSession(session, remoteAddr); err != nil {
@@ -330,6 +343,11 @@ func (u *PacketUnderlay) readOneSegment() (*segment, net.Addr, error) {
 
 		b := make([]byte, 1500)
 		common.SetReadTimeout(u.conn, readOneSegmentTimeout)
+		select {
+		case <-u.done:
+			return nil, nil, io.ErrClosedPipe
+		default:
+		}
 		n, addr, err := u.conn.ReadFrom(b)
 		if err != nil {
 			if stderror.IsTimeout(err) {
@@ -802,7 +820,7 @@ func (u *PacketUnderlay) cleanSessions() {
 			}
 		default:
 		}
-		if time.Now().UnixMicro()-session.lastRXTime.Load() > idleSessionTimeout.Microseconds() {
+		if session.clock.Now().UnixMicro()-session.lastRXTime.Load() > idleSessionTimeout.Microseconds() {
 			log.Debugf("Found idle %v", session)
 			if err := u.RemoveSession(session); err != nil {
 				log.Debugf("%v RemoveSession() failed: %v", u, err)

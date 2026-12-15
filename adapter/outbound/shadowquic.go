@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ProjectClash/Clash/common/quicpacket"
 	"github.com/ProjectClash/Clash/common/utils"
 	"github.com/ProjectClash/Clash/component/ca"
 	C "github.com/ProjectClash/Clash/constant"
@@ -46,7 +47,7 @@ type ShadowQuicOption struct {
 	BBRProfile           string   `proxy:"bbr-profile,omitempty"`
 	ReceiveWindowConn    int      `proxy:"recv-window-conn,omitempty"`
 	ReceiveWindow        int      `proxy:"recv-window,omitempty"`
-	DisableMTUDiscovery  bool     `proxy:"disable-mtu-discovery,omitempty"`
+	DisableMTUDiscovery  *bool    `proxy:"disable-mtu-discovery,omitempty"`
 	MaxDatagramFrameSize int      `proxy:"max-datagram-frame-size,omitempty"`
 	MaxOpenStreams       int      `proxy:"max-open-streams,omitempty"`
 }
@@ -141,10 +142,10 @@ func NewShadowQuic(option ShadowQuicOption) (*ShadowQuic, error) {
 		MaxConnectionReceiveWindow:     uint64(option.ReceiveWindow),
 		MaxIncomingStreams:             int64(option.MaxOpenStreams),
 		MaxIncomingUniStreams:          int64(option.MaxOpenStreams),
-		DisablePathMTUDiscovery:        option.DisableMTUDiscovery,
 		MaxDatagramFrameSize:           int64(option.MaxDatagramFrameSize),
 		EnableDatagrams:                true,
 	}
+	quicpacket.ApplyJLS(quicConfig, option.DisableMTUDiscovery)
 	if option.KeepAliveInterval > 0 {
 		quicConfig.KeepAlivePeriod = time.Duration(option.KeepAliveInterval) * time.Millisecond
 	}

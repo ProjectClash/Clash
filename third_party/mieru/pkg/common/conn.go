@@ -40,44 +40,62 @@ func (c *writeTimeoutConn) Write(p []byte) (int, error) {
 }
 
 func NewIdleTrackingConn(conn net.Conn) *IdleTrackingConn {
-	return &IdleTrackingConn{
-		Conn:         conn,
-		lastActivity: time.Now(),
-	}
+	c := &IdleTrackingConn{Conn: conn}
+	c.lastActivity = c.clock.Now()
+	return c
 }
 
 type IdleTrackingConn struct {
 	net.Conn
 	mu           sync.Mutex
+	clock        Clock
 	lastActivity time.Time
+	readBytes    int64
+	writtenBytes int64
 }
 
 func (c *IdleTrackingConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
-	c.recordActivity(n)
+	c.recordRead(n)
 	return n, err
 }
 
 func (c *IdleTrackingConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
-	c.recordActivity(n)
+	c.recordWrite(n)
 	return n, err
+}
+
+func (c *IdleTrackingConn) ByteCounts() (read, written int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.readBytes, c.writtenBytes
 }
 
 func (c *IdleTrackingConn) CloseIfIdle(timeout time.Duration) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if timeout <= 0 || time.Since(c.lastActivity) < timeout {
+	if timeout <= 0 || c.clock.Now().Sub(c.lastActivity) < timeout {
 		return false
 	}
 	c.Conn.Close()
 	return true
 }
 
-func (c *IdleTrackingConn) recordActivity(n int) {
+func (c *IdleTrackingConn) recordRead(n int) {
 	if n > 0 {
 		c.mu.Lock()
-		c.lastActivity = time.Now()
+		c.readBytes += int64(n)
+		c.lastActivity = c.clock.Now()
+		c.mu.Unlock()
+	}
+}
+
+func (c *IdleTrackingConn) recordWrite(n int) {
+	if n > 0 {
+		c.mu.Lock()
+		c.writtenBytes += int64(n)
+		c.lastActivity = c.clock.Now()
 		c.mu.Unlock()
 	}
 }

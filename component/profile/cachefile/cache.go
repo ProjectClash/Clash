@@ -26,12 +26,13 @@ var (
 	defaultCache syncatomic.Pointer[CacheFile]
 	beforeRelease []func(*CacheFile)
 
-	bucketSelected         = []byte("selected")
-	bucketFakeip           = []byte("fakeip")
-	bucketFakeip6          = []byte("fakeip6")
-	bucketETag             = []byte("etag")
-	bucketSubscriptionInfo = []byte("subscriptioninfo")
-	bucketStorage          = []byte("storage")
+	bucketSelected = []byte("selected")
+	bucketSelectedByProfile = []byte("selected-by-profile")
+	bucketFakeip            = []byte("fakeip")
+	bucketFakeip6           = []byte("fakeip6")
+	bucketETag              = []byte("etag")
+	bucketSubscriptionInfo  = []byte("subscriptioninfo")
+	bucketStorage           = []byte("storage")
 )
 
 // CacheFile store and update the cache file
@@ -49,6 +50,61 @@ func SetSelectedObserver(observe func(group, selected string)) {
 	selectedObserver.Store(&observe)
 }
 
+var selectedScope syncatomic.Pointer[string]
+
+func SetSelectedScope(scope string) {
+	if scope == "" {
+		selectedScope.Store(nil)
+		return
+	}
+	selectedScope.Store(&scope)
+}
+
+var selectionPublication sync.Mutex
+
+var ErrGroupReplaced = errors.New("the group was replaced by a change of configuration")
+
+func PublishSelections(scope string, publish func()) {
+	selectionPublication.Lock()
+	defer selectionPublication.Unlock()
+	SetSelectedScope(scope)
+	publish()
+}
+
+func (c *CacheFile) Select(group, selected string, live func() bool, change func() error) error {
+	selectionPublication.Lock()
+	defer selectionPublication.Unlock()
+	if !live() {
+		return ErrGroupReplaced
+	}
+	if err := change(); err != nil {
+		return err
+	}
+	c.SetSelected(group, selected)
+	return nil
+}
+
+func selectedBucket(t *bbolt.Tx, scope *string, create bool) (*bbolt.Bucket, error) {
+	if scope == nil {
+		if create {
+			return t.CreateBucketIfNotExists(bucketSelected)
+		}
+		return t.Bucket(bucketSelected), nil
+	}
+	if create {
+		parent, err := t.CreateBucketIfNotExists(bucketSelectedByProfile)
+		if err != nil {
+			return nil, err
+		}
+		return parent.CreateBucketIfNotExists([]byte(*scope))
+	}
+	parent := t.Bucket(bucketSelectedByProfile)
+	if parent == nil {
+		return nil, nil
+	}
+	return parent.Bucket([]byte(*scope)), nil
+}
+
 func (c *CacheFile) SetSelected(group, selected string) {
 	if observe := selectedObserver.Load(); observe != nil {
 		(*observe)(group, selected)
@@ -59,8 +115,9 @@ func (c *CacheFile) SetSelected(group, selected string) {
 		return
 	}
 
+	scope := selectedScope.Load()
 	err := c.DB.Batch(func(t *bbolt.Tx) error {
-		bucket, err := t.CreateBucketIfNotExists(bucketSelected)
+		bucket, err := selectedBucket(t, scope, true)
 		if err != nil {
 			return err
 		}
@@ -80,8 +137,9 @@ func (c *CacheFile) SelectedMap() map[string]string {
 	}
 
 	mapping := map[string]string{}
+	scope := selectedScope.Load()
 	c.DB.View(func(t *bbolt.Tx) error {
-		bucket := t.Bucket(bucketSelected)
+		bucket, _ := selectedBucket(t, scope, false)
 		if bucket == nil {
 			return nil
 		}

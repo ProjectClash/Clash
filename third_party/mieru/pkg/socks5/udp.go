@@ -33,8 +33,6 @@ import (
 	"github.com/enfein/mieru/v3/pkg/stderror"
 )
 
-const maxUDPHeaderLen = 262
-
 func RunUDPAssociateLoop(udpConn *net.UDPConn, conn *apicommon.PacketOverStreamTunnel, resolver apicommon.DNSResolver) error {
 	var udpErr atomic.Value
 
@@ -82,8 +80,8 @@ func RunUDPAssociateLoop(udpConn *net.UDPConn, conn *apicommon.PacketOverStreamT
 
 	go func() {
 		defer wg.Done()
-		buf := make([]byte, maxUDPHeaderLen+(1<<16))
-		payload := buf[maxUDPHeaderLen:]
+		buf := make([]byte, constant.Socks5MaxUDPHeaderLen+(1<<16))
+		payload := buf[constant.Socks5MaxUDPHeaderLen:]
 		var n int
 		var addr *net.UDPAddr
 		var err error
@@ -106,9 +104,9 @@ func RunUDPAssociateLoop(udpConn *net.UDPConn, conn *apicommon.PacketOverStreamT
 				header = udpAddrToHeader(addr)
 				addrMap.Store(addr.String(), header)
 			}
-			start := maxUDPHeaderLen - len(header)
-			copy(buf[start:maxUDPHeaderLen], header)
-			_, err = conn.Write(buf[start : maxUDPHeaderLen+n])
+			start := constant.Socks5MaxUDPHeaderLen - len(header)
+			copy(buf[start:constant.Socks5MaxUDPHeaderLen], header)
+			_, err = conn.Write(buf[start : constant.Socks5MaxUDPHeaderLen+n])
 			if err != nil {
 				log.Debugf("UDP associate %v Write() to proxy client failed: %v", udpConn.LocalAddr(), err)
 				if udpErr.Load() == nil {

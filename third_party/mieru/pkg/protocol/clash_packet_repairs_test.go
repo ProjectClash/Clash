@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -46,23 +47,16 @@ func clashTestServerData(seq uint32, payload []byte) *segment {
 }
 
 func TestAClientPacketSessionTheServerSendsDataToIsOpen(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		on   bool
-		open bool
-	}{
-		{"repaired", true, true},
-		{"as shipped", false, false},
-	} {
-		c := c
-		t.Run(c.name, func(t *testing.T) {
-			clashTestSet(t, SetPacketRepairs, c.on)
+	for _, on := range []bool{true, false} {
+		on := on
+		t.Run(fmt.Sprintf("repairs %v", on), func(t *testing.T) {
+			clashTestSet(t, SetPacketRepairs, on)
 			session := clashTestOpeningPacketSession(t)
 			if err := session.input(clashTestServerData(0, []byte("payload"))); err != nil {
 				t.Fatal(err)
 			}
-			if open := session.isState(sessionEstablished); open != c.open {
-				t.Fatalf("a session opening that received the server's data is open: %v, want %v", open, c.open)
+			if !session.isState(sessionEstablished) {
+				t.Fatal("a session opening that received the server's data is not open")
 			}
 		})
 	}

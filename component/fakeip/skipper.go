@@ -13,10 +13,16 @@ type Skipper struct {
 	Rules []C.Rule
 	Host  []C.DomainMatcher
 	Mode  C.FilterMode
+	Always []C.DomainMatcher
 }
 
 // ShouldSkipped return if domain should be skipped
 func (p *Skipper) ShouldSkipped(domain string) bool {
+	for _, matcher := range p.Always {
+		if matcher.MatchDomain(domain) {
+			return false
+		}
+	}
 	if len(p.Rules) > 0 {
 		metadata := &C.Metadata{Host: domain}
 		for _, rule := range p.Rules {

@@ -53,7 +53,8 @@ func compileCheckForIOSUnguarded(document, resourceMapJSON string) (*StringBox, 
 	}
 	result := compileCheckResult{OK: true, Errors: []compileCheckError{}}
 	if linesAreTheDocuments, line, err := compileCheck(document, resources); err != nil {
-		if strings.ContainsAny(document, "\r\u0085\u2028\u2029") {
+		if strings.ContainsAny(document, "\u0085\u2028\u2029") ||
+			strings.Contains(document, "\r") && !lineEndsAre(document, "\r\n") {
 			linesAreTheDocuments, line = false, 0
 		}
 		result = compileCheckResult{Errors: []compileCheckError{placeCompileError(document, err.Error(), linesAreTheDocuments, line)}}

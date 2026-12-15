@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/enfein/mieru/v3/pkg/common"
 	"github.com/enfein/mieru/v3/pkg/version/updater/updaterpb"
 	"google.golang.org/protobuf/proto"
 )
@@ -29,6 +30,7 @@ import (
 type History struct {
 	history *updaterpb.UpdateHistory
 	mu      sync.Mutex
+	clock   common.Clock
 }
 
 func NewHistory() *History {
@@ -93,16 +95,17 @@ func (h *History) ShouldCheckUpdate() bool {
 
 	h.sort()
 	lastCheck := h.history.Records[0]
+	now := h.clock.Now()
 
 	if lastCheck.GetError() != "" {
-		if time.Unix(lastCheck.GetTimeUnix(), 0).AddDate(0, 0, 7).Before(time.Now()) {
+		if time.Unix(lastCheck.GetTimeUnix(), 0).AddDate(0, 0, 7).Before(now) {
 			return true
 		}
 	} else {
-		if lastCheck.GetNewReleaseFound() && time.Unix(lastCheck.GetTimeUnix(), 0).AddDate(0, 0, 7).Before(time.Now()) {
+		if lastCheck.GetNewReleaseFound() && time.Unix(lastCheck.GetTimeUnix(), 0).AddDate(0, 0, 7).Before(now) {
 			return true
 		}
-		if !lastCheck.GetNewReleaseFound() && time.Unix(lastCheck.GetTimeUnix(), 0).AddDate(0, 0, 30).Before(time.Now()) {
+		if !lastCheck.GetNewReleaseFound() && time.Unix(lastCheck.GetTimeUnix(), 0).AddDate(0, 0, 30).Before(now) {
 			return true
 		}
 	}

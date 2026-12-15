@@ -224,6 +224,37 @@ func (b *baseUnderlay) deliverSegmentToSession(s *Session, seg *segment) bool {
 	}
 }
 
+func validateNewServerSessionSegment(seg *segment) error {
+	if seg == nil || seg.metadata == nil {
+		return fmt.Errorf("new server session segment is nil")
+	}
+	ss, ok := seg.metadata.(*sessionStruct)
+	if !ok || ss.Protocol() != openSessionRequest {
+		return fmt.Errorf("protocol %v can't create a server session", seg.metadata.Protocol())
+	}
+	if ss.sessionID == 0 {
+		return fmt.Errorf("reserved session ID %d is used", ss.sessionID)
+	}
+	return nil
+}
+
+func validateServerSegmentDirection(seg *segment) error {
+	if seg == nil || seg.metadata == nil {
+		return fmt.Errorf("server segment is nil")
+	}
+	switch seg.metadata.Protocol() {
+	case openSessionRequest,
+		closeSessionRequest,
+		closeSessionResponse,
+		dataClientToServer,
+		dataClientToServerLowEntropy,
+		ackClientToServer:
+		return nil
+	default:
+		return fmt.Errorf("protocol %v has the wrong direction for a server", seg.metadata.Protocol())
+	}
+}
+
 func encodeLowEntropyEncryptedPayload(encryptedPayload []byte, das *dataAckStruct) ([]byte, error) {
 	if das == nil {
 		return nil, stderror.ErrNullPointer

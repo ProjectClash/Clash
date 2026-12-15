@@ -18,7 +18,6 @@ package socks5
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"time"
@@ -196,11 +195,8 @@ func (c *clientPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if len(payload) > len(p) {
-			return 0, nil, io.ErrShortBuffer
-		}
-		copy(p, payload)
-		return len(payload), c.remoteAddr, nil
+		n = copy(p, payload)
+		return n, c.remoteAddr, nil
 	}
 }
 

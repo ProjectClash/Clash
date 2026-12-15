@@ -415,6 +415,8 @@ func (r *Resolver) resetConnections(seen map[dnsClient]struct{}) {
 	if r == nil {
 		return
 	}
+	// The network changed: lookups still in flight went out on the old network and may never be
+	r.group.Reset()
 	resetOnce := func(c dnsClient) {
 		if c == nil {
 			return
@@ -442,6 +444,7 @@ func (r *Resolver) resetConnections(seen map[dnsClient]struct{}) {
 	if dr := r.defaultResolver; dr != nil {
 		dr.resetConnections(seen)
 	}
+	r.group.Reset()
 }
 
 func rawTransport(c dnsClient) dnsClient {

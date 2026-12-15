@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ProjectClash/Clash/common/quicpacket"
 	"github.com/ProjectClash/Clash/common/utils"
 	"github.com/ProjectClash/Clash/component/ca"
 	"github.com/ProjectClash/Clash/component/dialer"
@@ -123,7 +124,7 @@ type HysteriaOption struct {
 	ALPN                []string   `proxy:"alpn,omitempty"`
 	ReceiveWindowConn   int        `proxy:"recv-window-conn,omitempty"`
 	ReceiveWindow       int        `proxy:"recv-window,omitempty"`
-	DisableMTUDiscovery bool       `proxy:"disable-mtu-discovery,omitempty"`
+	DisableMTUDiscovery *bool      `proxy:"disable-mtu-discovery,omitempty"`
 	FastOpen            bool       `proxy:"fast-open,omitempty"`
 	HopInterval         int        `proxy:"hop-interval,omitempty"`
 }
@@ -186,9 +187,9 @@ func NewHysteria(option HysteriaOption) (*Hysteria, error) {
 		InitialConnectionReceiveWindow: uint64(option.ReceiveWindow),
 		MaxConnectionReceiveWindow:     uint64(option.ReceiveWindow),
 		KeepAlivePeriod:                10 * time.Second,
-		DisablePathMTUDiscovery:        option.DisableMTUDiscovery,
 		EnableDatagrams:                true,
 	}
+	quicpacket.Apply(quicConfig, option.DisableMTUDiscovery)
 	if option.ObfsProtocol != "" {
 		option.Protocol = option.ObfsProtocol
 	}

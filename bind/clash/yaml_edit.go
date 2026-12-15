@@ -83,8 +83,12 @@ func parseYAMLForEdit(original string) (*yamlEditDocument, *yamlEditError) {
 	if strings.HasPrefix(trimmed, "age-encryption.org/") || strings.Contains(original, "-----BEGIN AGE ENCRYPTED FILE-----") {
 		return nil, refuseEdit("encrypted", "the configuration is age-encrypted")
 	}
+	eol := "\n"
 	if strings.Contains(original, "\r") {
-		return nil, refuseEdit("unsupportedStyle", "the text uses carriage returns")
+		if !lineEndsAre(original, "\r\n") {
+			return nil, refuseEdit("unsupportedStyle", "the text uses carriage returns")
+		}
+		original, eol = strings.ReplaceAll(original, "\r\n", "\n"), "\r\n"
 	}
 	if strings.Contains(strings.TrimPrefix(original, "\ufeff"), "\ufeff") {
 		return nil, refuseEdit("unsupportedStyle", "the text holds a byte-order mark after its start")
@@ -122,7 +126,18 @@ func parseYAMLForEdit(original string) (*yamlEditDocument, *yamlEditError) {
 	if len(lines) > 0 && strings.HasPrefix(lines[0], "\ufeff") {
 		bom, lines[0] = "\ufeff", strings.TrimPrefix(lines[0], "\ufeff")
 	}
-	return &yamlEditDocument{lines: lines, eol: "\n", final: final, root: document.Content[0], node: &document, bom: bom}, nil
+	return &yamlEditDocument{lines: lines, eol: eol, final: final, root: document.Content[0], node: &document, bom: bom}, nil
+}
+
+func lineEndsAre(text, eol string) bool {
+	pairs := strings.Count(text, "\r\n")
+	if strings.Count(text, "\r") != pairs {
+		return false
+	}
+	if eol == "\r\n" {
+		return strings.Count(text, "\n") == pairs
+	}
+	return pairs == 0
 }
 
 func (d *yamlEditDocument) text() string {
@@ -972,6 +987,9 @@ func editYAMLParsedFrom(held *parsedYAML, remember bool, original, pathJSON, op,
 	if yamlEditSurgeryFault != nil {
 		edited = yamlEditSurgeryFault(edited)
 	}
+	if !lineEndsAre(edited, document.eol) {
+		return "", nil, refuseEdit("unsupportedStyle", "the text uses carriage returns")
+	}
 
 	after, err := parseYAMLForCheck(edited)
 	if err != nil {
@@ -990,6 +1008,7 @@ type parsedYAML struct {
 	text     string
 	root     *yaml.Node
 	lines    []string
+	eol      string
 	final    bool
 	bom      string
 	valueMu  sync.Mutex
@@ -1082,7 +1101,11 @@ func (p *parsedYAML) keptOtherEntries(before *parsedYAML, topSpan yamlSpan) (hea
 }
 
 func (p *parsedYAML) document() *yamlEditDocument {
-	return &yamlEditDocument{lines: append([]string(nil), p.lines...), eol: "\n", final: p.final, root: p.root, bom: p.bom}
+	eol := p.eol
+	if eol == "" {
+		eol = "\n"
+	}
+	return &yamlEditDocument{lines: append([]string(nil), p.lines...), eol: eol, final: p.final, root: p.root, bom: p.bom}
 }
 
 func (d *yamlEditDocument) topLevelSpan(key string) (yamlSpan, bool) {
@@ -1161,7 +1184,7 @@ func parseYAMLForEditCached(original string) (*parsedYAML, *yamlEditError) {
 		return nil, refusal
 	}
 	parsed := &parsedYAML{
-		text: original, root: document.root, lines: document.lines, final: document.final, bom: document.bom,
+		text: original, root: document.root, lines: document.lines, eol: document.eol, final: document.final, bom: document.bom,
 		editable: true, aliases: holdsAliases(document.root),
 	}
 	if _, err := parsed.decoded(); err != nil {
@@ -1173,7 +1196,7 @@ func parseYAMLForEditCached(original string) (*parsedYAML, *yamlEditError) {
 func parseYAMLForCheck(text string) (*parsedYAML, error) {
 	if document, refusal := parseYAMLForEdit(text); refusal == nil {
 		return &parsedYAML{
-			text: text, root: document.root, lines: document.lines, final: document.final, bom: document.bom,
+			text: text, root: document.root, lines: document.lines, eol: document.eol, final: document.final, bom: document.bom,
 			editable: true, aliases: holdsAliases(document.root),
 		}, nil
 	}

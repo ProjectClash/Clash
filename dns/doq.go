@@ -14,6 +14,7 @@ import (
 
 	"github.com/ProjectClash/Clash/common/contextutils"
 	"github.com/ProjectClash/Clash/common/pool"
+	"github.com/ProjectClash/Clash/common/quicpacket"
 	"github.com/ProjectClash/Clash/component/ca"
 	"github.com/ProjectClash/Clash/component/resolver"
 	C "github.com/ProjectClash/Clash/constant"
@@ -78,6 +79,7 @@ func newDoQ(addr string, resolver resolver.Resolver, params map[string]string, p
 			TokenStore:      newQUICTokenStore(),
 		},
 	}
+	quicpacket.Apply(doq.quicConfig, nil)
 
 	if params["skip-cert-verify"] == "true" {
 		doq.skipCertVerify = true

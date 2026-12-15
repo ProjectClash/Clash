@@ -34,11 +34,13 @@ var dnsFieldClassification = map[string]string{
 	"fake-ip-filter":                  "not-a-resolver",
 	"fake-ip-filter-mode":             "not-a-resolver",
 	"fake-ip-ttl":                     "not-a-resolver",
+	"fake-ip-disable-mapping":         "not-a-resolver",
 	"cache-algorithm":                 "not-a-resolver",
 	"cache-max-size":                  "not-a-resolver",
 	"direct-nameserver-follow-policy": "not-a-resolver",
 	"x-clash-answer-svcb":             "not-a-resolver",
 	"x-clash-answer-other-types":      "not-a-resolver",
+	"x-clash-always-fake-ip":          "not-a-resolver",
 }
 
 func rawDNSYAMLKeys(t *testing.T) []string {

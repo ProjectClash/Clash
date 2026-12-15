@@ -51,6 +51,7 @@ type goDarwinIO struct {
 	events                [goSocketEventBatch + 3]unix.Kevent_t
 	changes               [2]unix.Kevent_t
 	wakeEvent             [1]unix.Kevent_t
+	deviceReadEvent       [1]unix.Kevent_t
 	transmitWritableEvent [1]unix.Kevent_t
 	transmitWritable      atomic.Bool
 	blocked               goBlockedWriters
@@ -257,6 +258,19 @@ func (o *goDarwinIO) wait(timeout time.Duration, events []goSocketEvent) (bool, 
 		socketCount++
 	}
 	return tunReadable, socketCount, nil
+}
+
+func (o *goDarwinIO) setDeviceReadEnabled(enabled bool) error {
+	flags := uint16(unix.EV_DISABLE)
+	if enabled {
+		flags = unix.EV_ENABLE
+	}
+	o.deviceReadEvent[0] = unix.Kevent_t{Ident: uint64(o.tunFd), Filter: unix.EVFILT_READ, Flags: flags}
+	_, err := unix.Kevent(o.kqueueFd, o.deviceReadEvent[:], nil, nil)
+	if err != nil {
+		return E.Cause(err, "go: update device read")
+	}
+	return nil
 }
 
 func (o *goDarwinIO) registerSocket(socket *goSocket, token uint32, interest uint8) error {

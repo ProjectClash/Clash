@@ -36,13 +36,14 @@ type SnellOption struct {
 	Server            string         `proxy:"server"`
 	Port              int            `proxy:"port"`
 	Psk               string         `proxy:"psk"`
+	UserKey           string         `proxy:"userkey,omitempty"`
 	UDP               bool           `proxy:"udp,omitempty"`
 	Version           int            `proxy:"version,omitempty"`
 	Reuse             bool           `proxy:"reuse,omitempty"`
 	ObfsOpts          map[string]any `proxy:"obfs-opts,omitempty"`
 	ClientFingerprint string         `proxy:"client-fingerprint,omitempty"`
 	Mode              string         `proxy:"mode,omitempty"`
-	UserKey           string         `proxy:"user-key,omitempty"`
+	UserKeyAlias      string         `proxy:"user-key,omitempty"`
 }
 
 func (s *Snell) streamConnContext(ctx context.Context, c net.Conn) (*snell.Snell, error) {
@@ -92,7 +93,7 @@ func (s *Snell) writeHeaderContext(ctx context.Context, c net.Conn, metadata *C.
 	}
 
 	if metadata.NetWork == C.UDP {
-		err = snell.WriteUDPHeader(c, s.version)
+		err = snell.WriteUDPHeader(c, s.version, nil)
 		if err == nil && s.version >= snell.Version4 {
 			if sc, ok := c.(*snell.Snell); ok {
 				err = sc.ReadReply()
@@ -100,7 +101,7 @@ func (s *Snell) writeHeaderContext(ctx context.Context, c net.Conn, metadata *C.
 		}
 		return
 	}
-	err = snell.WriteHeaderWithReuse(c, metadata.String(), uint(metadata.DstPort), s.version, s.reuse)
+	err = snell.WriteHeader(c, metadata.String(), metadata.DstPort, s.version, s.reuse, nil)
 	return
 }
 
@@ -257,6 +258,7 @@ func NewSnell(option SnellOption) (*Snell, error) {
 	if option.Version == 0 {
 		option.Version = snell.DefaultSnellVersion
 	}
+	takeSnellUserKeyAlias(&option)
 	warnSnellV6OnlyFields(addr, option)
 	if option.Version == snell.Version5 {
 		// Snell v5 servers are backward-compatible with v4 clients.

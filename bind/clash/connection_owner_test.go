@@ -36,7 +36,7 @@ var (
 
 func TestTheMacTunnelAsksThePlatformWhoOwnsAConnection(t *testing.T) {
 	withRuntimeProfile(t, runtimeProfileMacOSPacketTunnel)
-	fake := &fakeOwnerResolver{owner: &ConnectionOwner{UserId: 501, UserName: "ejan", ProcessPath: "/Applications/Telegram.app/Contents/MacOS/Telegram"}}
+	fake := &fakeOwnerResolver{owner: &ConnectionOwner{UserId: 501, UserName: "user", ProcessPath: "/Applications/Telegram.app/Contents/MacOS/Telegram"}}
 	installOwnerResolver(t, fake)
 	uid, path, err := process.FindConnectionOwner(process.TCP, ownerSource, 52000, ownerDestination, 443)
 	if err != nil || uid != 501 || path != "/Applications/Telegram.app/Contents/MacOS/Telegram" {

@@ -7,7 +7,7 @@ require (
 	github.com/coreos/go-iptables v0.8.0
 	github.com/dlclark/regexp2 v1.12.0
 	github.com/easytier/easytier/easytier-go v0.0.0-20261111015056-2abb1676b475
-	github.com/enfein/mieru/v3 v3.39.0
+	github.com/enfein/mieru/v3 v3.40.0
 	github.com/gobwas/ws v1.4.0
 	github.com/gofrs/uuid/v5 v5.4.0
 	github.com/golang/snappy v1.0.0
@@ -36,7 +36,7 @@ require (
 	github.com/metacubex/sing v0.5.9
 	github.com/metacubex/sing-mux v0.3.12
 	github.com/metacubex/sing-quic v0.0.0-20260904234848-1c242664697a
-	github.com/metacubex/sing-shadowsocks v0.2.13
+	github.com/metacubex/sing-shadowsocks v0.2.14
 	github.com/metacubex/sing-shadowsocks2 v0.2.8
 	github.com/metacubex/sing-tun v0.4.29
 	github.com/metacubex/sing-vmess v0.2.5
@@ -115,7 +115,7 @@ require (
 	github.com/metacubex/nftables v0.0.0-20260426003805-208c2c1ba2cb // indirect
 	github.com/metacubex/qpack v0.6.0 // indirect
 	github.com/metacubex/tailscale-wireguard-go v0.0.0-20260725073821-e61ab99cede2 // indirect
-	github.com/metacubex/wazero v0.0.0-20260628025728-9ae6bdcf2a7d // indirect
+	github.com/metacubex/wazero v0.0.0-20261211153333-8380624ed325 // indirect
 	github.com/metacubex/yamux v0.0.0-20250918083631-dd5f17c0be49 // indirect
 	github.com/mitchellh/go-ps v1.0.0 // indirect
 	github.com/oasisprotocol/deoxysii v0.0.0-20220228165953-2091330c22b7 // indirect
@@ -162,7 +162,6 @@ replace github.com/metacubex/smux => ./third_party/smux
 // queue; the snapshot starts the queue over once it is written out.
 replace go.yaml.in/yaml/v3 => ./third_party/yaml-v3
 
-
 // Pin the ARM64 race CAS repair; ordinary build source is unchanged.
 replace github.com/metacubex/gvisor => ./third_party/gvisor
 
@@ -175,8 +174,16 @@ replace github.com/metacubex/sing-quic => ./third_party/sing-quic
 // reuse-settings holds its connection for up to 300 s.
 replace github.com/metacubex/http => ./third_party/metacubex-http
 
-// v3.39.0, as v3.38.1 did, queues what a stream session received and its application has not read by
+// v3.40.0, as v3.39.0 and v3.38.1 did, queues what a stream session received and its application has not read by
 // the segment, with no bound in bytes, and a client records every segment in a replay
 // cache it never consults; the snapshot bounds the one and skips the other where the
 // tunnel asks for it.
 replace github.com/enfein/mieru/v3 => ./third_party/mieru
+
+// v0.61.1-0.20260727080200-2548683b76f4 advertises a max_udp_payload_size of 1452 whatever the
+// path holds and probes up to it, and nothing brings a connection back when the path starts to
+// drop the large packets; the snapshot lets a client advertise less.
+replace github.com/metacubex/quic-go => ./third_party/quic-go
+
+// ShadowQUIC's QUIC, the same code as metacubex/quic-go with JLS: the same snapshot change.
+replace github.com/metacubex/jls-quic-go => ./third_party/jls-quic-go

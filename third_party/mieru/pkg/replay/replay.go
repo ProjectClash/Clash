@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/enfein/mieru/v3/pkg/common"
 	"github.com/enfein/mieru/v3/pkg/metrics"
 )
 
@@ -37,6 +38,8 @@ var (
 
 type ReplayCache struct {
 	mu sync.Mutex
+
+	clock common.Clock
 
 	capacity int
 
@@ -56,13 +59,14 @@ func NewCache(capacity int, expireInterval time.Duration) *ReplayCache {
 	if expireInterval.Nanoseconds() <= 0 {
 		panic("replay cache expire interval must be a positive time range")
 	}
-	return &ReplayCache{
+	c := &ReplayCache{
 		capacity:       capacity,
-		expireTime:     time.Now().Add(expireInterval),
 		expireInterval: expireInterval,
 		current:        make(map[uint64]string),
 		previous:       make(map[uint64]string),
 	}
+	c.expireTime = c.clock.Now().Add(expireInterval)
+	return c
 }
 
 func (c *ReplayCache) IsDuplicate(data []byte, tag string) bool {
@@ -73,15 +77,16 @@ func (c *ReplayCache) IsDuplicate(data []byte, tag string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if time.Since(c.expireTime) > c.expireInterval {
+	now := c.clock.Now()
+	if now.Sub(c.expireTime) > c.expireInterval {
 		c.current = make(map[uint64]string)
 		c.previous = make(map[uint64]string)
-		c.expireTime = time.Now().Add(c.expireInterval)
+		c.expireTime = now.Add(c.expireInterval)
 	}
-	if len(c.current) >= c.capacity || time.Now().After(c.expireTime) {
+	if len(c.current) >= c.capacity || now.After(c.expireTime) {
 		c.previous = c.current
 		c.current = make(map[uint64]string)
-		c.expireTime = time.Now().Add(c.expireInterval)
+		c.expireTime = now.Add(c.expireInterval)
 	}
 
 	if existingTag, ok := c.current[signature]; ok {

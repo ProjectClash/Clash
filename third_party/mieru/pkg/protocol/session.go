@@ -94,6 +94,7 @@ func (ss sessionState) String() string {
 type Session struct {
 	conn  Underlay
 	block atomic.Pointer[cipher.BlockCipher]
+	clock common.Clock
 
 	id                uint32
 	isClient          bool
@@ -150,8 +151,8 @@ type Session struct {
 	userPolicy                atomic.Pointer[serveruser.Policy]
 	pendingServerUserPolicies map[string]serveruser.Policy
 	clientUseLowEntropy       atomic.Bool
-	uploadBytes               metrics.Metric
-	downloadBytes             metrics.Metric
+	uploadBytes               atomic.Pointer[metrics.Metric]
+	downloadBytes             atomic.Pointer[metrics.Metric]
 }
 
 var (
@@ -198,7 +199,7 @@ func newSessionWithServerUserPolicy(
 		rttStat:                   rttStat,
 		cubicSendAlgorithm:        congestion.NewCubicSendAlgorithm(minWindowSize, maxWindowSize),
 	}
-	now := time.Now().UnixMicro()
+	now := s.clock.Now().UnixMicro()
 	s.lastRXTime.Store(now)
 	s.lastTXTime.Store(now)
 	s.heartbeatJitter = randomHeartbeatJitter()
@@ -287,8 +288,8 @@ func (s *Session) Read(b []byte) (n int, err error) {
 	if log.IsLevelEnabled(log.TraceLevel) {
 		log.Tracef("%v read %d bytes", s, n)
 	}
-	if !s.isClient && s.uploadBytes != nil {
-		s.uploadBytes.Add(int64(n))
+	if m := s.uploadBytes.Load(); !s.isClient && m != nil {
+		(*m).Add(int64(n))
 	}
 	return n, nil
 }
@@ -358,8 +359,8 @@ func (s *Session) Write(b []byte) (n int, err error) {
 	if log.IsLevelEnabled(log.TraceLevel) {
 		log.Tracef("%v wrote %d bytes", s, n)
 	}
-	if !s.isClient && s.downloadBytes != nil {
-		s.downloadBytes.Add(int64(n))
+	if m := s.downloadBytes.Load(); !s.isClient && m != nil {
+		(*m).Add(int64(n))
 	}
 	return n, nil
 }
@@ -508,6 +509,10 @@ func (s *Session) isClientPacketSessionOpening() bool {
 
 func (s *Session) isClientPacketSessionOpenResponse(seg *segment) bool {
 	return s.isClientPacketSessionOpening() && seg.Protocol() == openSessionResponse
+}
+
+func (s *Session) isClientPacketSessionOpenedByData(seg *segment) bool {
+	return s.isClientPacketSessionOpening() && isDataProtocol(seg.Protocol())
 }
 
 func (s *Session) shouldDeferNextPacketData() bool {
@@ -755,7 +760,7 @@ func (s *Session) runOutputOncePacket() {
 	hasTimeout := false
 	totalTransmissionCount := 0
 
-	if s.sendBuf.Len() > 0 && time.Now().UnixMicro() >= s.nextRetransmissionTime.Load() {
+	if s.sendBuf.Len() > 0 && s.clock.Now().UnixMicro() >= s.nextRetransmissionTime.Load() {
 		s.oLock.Lock()
 		var nextTX int64 = math.MaxInt64
 		s.sendBuf.Ascend(func(iter *segment) bool {
@@ -770,7 +775,7 @@ func (s *Session) runOutputOncePacket() {
 			}
 
 			satisfyEarlyRetransmission := iter.ackCount >= earlyRetransmission && iter.txCount <= earlyRetransmissionLimit
-			if satisfyEarlyRetransmission || time.Now().UnixMicro()-iter.txTime >= iter.txTimeout.Microseconds() {
+			if satisfyEarlyRetransmission || s.clock.Now().UnixMicro()-iter.txTime >= iter.txTimeout.Microseconds() {
 				if satisfyEarlyRetransmission {
 					hasLoss = true
 				} else {
@@ -778,7 +783,7 @@ func (s *Session) runOutputOncePacket() {
 				}
 				iter.ackCount = 0
 				iter.txCount++
-				iter.txTime = time.Now().UnixMicro()
+				iter.txTime = s.clock.Now().UnixMicro()
 				iter.txTimeout = mathext.Min(s.rttStat.RTO()*time.Duration(math.Pow(txTimeoutBackOff, float64(iter.txCount))), maxBackOffDuration)
 				if isDataAckProtocol(iter.metadata.Protocol()) {
 					das, _ := toDataAckStruct(iter.metadata)
@@ -834,7 +839,7 @@ func (s *Session) runOutputOncePacket() {
 			}
 
 			seg.txCount++
-			seg.txTime = time.Now().UnixMicro()
+			seg.txTime = s.clock.Now().UnixMicro()
 			seg.txTimeout = mathext.Min(s.rttStat.RTO()*time.Duration(math.Pow(txTimeoutBackOff, float64(seg.txCount))), maxBackOffDuration)
 			if isDataAckProtocol(seg.metadata.Protocol()) {
 				das, _ := toDataAckStruct(seg.metadata)
@@ -871,7 +876,7 @@ func (s *Session) runOutputOncePacket() {
 		}
 	}
 
-	now := time.Now().UnixMicro()
+	now := s.clock.Now().UnixMicro()
 	ackDue := s.ackOnDataRecv.Load() && now >= s.ackDeadline.Load()
 	jitteredInterval := sessionHeartbeatInterval + s.heartbeatJitter
 	exceedHeartbeatInterval := now-s.lastTXTime.Load() > jitteredInterval.Microseconds()
@@ -908,7 +913,7 @@ func (s *Session) runOutputOncePacket() {
 }
 
 func (s *Session) nextPacketOutputDelay() time.Duration {
-	now := time.Now().UnixMicro()
+	now := s.clock.Now().UnixMicro()
 	var next int64 = math.MaxInt64
 	if s.sendBuf.Len() > 0 {
 		next = mathext.Min(next, s.nextRetransmissionTime.Load())
@@ -942,7 +947,7 @@ func (s *Session) requestPacketAck() {
 	if s.ackOnDataRecv.Load() {
 		return
 	}
-	s.ackDeadline.Store(time.Now().UnixMicro() + packetAckDelay.Microseconds())
+	s.ackDeadline.Store(s.clock.Now().UnixMicro() + packetAckDelay.Microseconds())
 	s.ackOnDataRecv.Store(true)
 	s.wakePacketOutput()
 }
@@ -1011,16 +1016,18 @@ func (s *Session) input(seg *segment) error {
 		}
 
 		if !s.isClient {
-			if s.uploadBytes == nil {
-				s.uploadBytes = metrics.RegisterMetric(fmt.Sprintf(metrics.UserMetricGroupFormat, (*s.block.Load()).BlockContext().UserName), metrics.UserMetricUploadBytes, metrics.COUNTER_TIME_SERIES)
+			if s.uploadBytes.Load() == nil {
+				m := metrics.RegisterMetric(fmt.Sprintf(metrics.UserMetricGroupFormat, (*s.block.Load()).BlockContext().UserName), metrics.UserMetricUploadBytes, metrics.COUNTER_TIME_SERIES)
+				s.uploadBytes.Store(&m)
 			}
-			if s.downloadBytes == nil {
-				s.downloadBytes = metrics.RegisterMetric(fmt.Sprintf(metrics.UserMetricGroupFormat, (*s.block.Load()).BlockContext().UserName), metrics.UserMetricDownloadBytes, metrics.COUNTER_TIME_SERIES)
+			if s.downloadBytes.Load() == nil {
+				m := metrics.RegisterMetric(fmt.Sprintf(metrics.UserMetricGroupFormat, (*s.block.Load()).BlockContext().UserName), metrics.UserMetricDownloadBytes, metrics.COUNTER_TIME_SERIES)
+				s.downloadBytes.Store(&m)
 			}
 		}
 	}
 
-	s.lastRXTime.Store(time.Now().UnixMicro())
+	s.lastRXTime.Store(s.clock.Now().UnixMicro())
 	if !s.isClient && protocol == dataClientToServerLowEntropy {
 		s.clientUseLowEntropy.Store(true)
 	}
@@ -1028,7 +1035,7 @@ func (s *Session) input(seg *segment) error {
 		if err := s.inputData(seg); err != nil {
 			return err
 		}
-		if s.isClientPacketSessionOpenResponse(seg) || s.serverDataOpensSession(seg) {
+		if s.isClientPacketSessionOpenResponse(seg) || s.isClientPacketSessionOpenedByData(seg) {
 			s.forwardStateTo(sessionEstablished)
 			s.wakePacketOutput()
 		}
@@ -1061,7 +1068,7 @@ func (s *Session) inputData(seg *segment) error {
 				if !deleted {
 					break
 				}
-				s.rttStat.UpdateRTT(time.Duration(time.Now().UnixMicro()-seg2.txTime) * time.Microsecond)
+				s.rttStat.UpdateRTT(time.Duration(s.clock.Now().UnixMicro()-seg2.txTime) * time.Microsecond)
 				s.cubicSendAlgorithm.OnAck()
 			}
 			s.remoteWindowSize.Store(uint32(das.windowSize))
@@ -1151,7 +1158,7 @@ func (s *Session) inputAck(seg *segment) error {
 			if !deleted {
 				break
 			}
-			s.rttStat.UpdateRTT(time.Duration(time.Now().UnixMicro()-seg2.txTime) * time.Microsecond)
+			s.rttStat.UpdateRTT(time.Duration(s.clock.Now().UnixMicro()-seg2.txTime) * time.Microsecond)
 			s.cubicSendAlgorithm.OnAck()
 		}
 		s.remoteWindowSize.Store(uint32(das.windowSize))
@@ -1233,7 +1240,7 @@ func (s *Session) output(seg *segment, remoteAddr net.Addr) error {
 	}
 	seq, _ := seg.Seq()
 	s.lastSend.Store(seq)
-	s.lastTXTime.Store(time.Now().UnixMicro())
+	s.lastTXTime.Store(s.clock.Now().UnixMicro())
 	return nil
 }
 

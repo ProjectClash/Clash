@@ -60,8 +60,7 @@ func getGroupDelay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if selectAble, ok := proxy.Adapter().(outboundgroup.SelectAble); ok && proxy.Type() != C.Selector {
-		selectAble.ForceSet("")
-		cachefile.Cache().SetSelected(proxy.Name(), "")
+		_ = cachefile.Cache().Select(proxy.Name(), "", groupStillRuns(proxy), func() error { selectAble.ForceSet(""); return nil })
 	}
 
 	query := r.URL.Query()

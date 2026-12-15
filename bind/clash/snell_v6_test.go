@@ -645,7 +645,7 @@ func TestSnellV6RefusesWhatTheOfficialServerRefuses(t *testing.T) {
 		t.Errorf("a version-4 node with a mode: %v, want upstream's refusal", err)
 	}
 	if _, err := outbound.NewSnell(outbound.SnellOption{Name: "v4", Server: "127.0.0.1", Port: 1, Psk: snellV6TestPSK, Version: 4, UserKey: "u"}); err != nil {
-		t.Errorf("a version-4 node with a user-key was refused: %v", err)
+		t.Errorf("a version-4 node with a userkey was refused: %v", err)
 	}
 	if l, err := inbound.NewSnell(&inbound.SnellOption{BaseOption: inbound.BaseOption{NameStr: "x", Listen: "127.0.0.1", Port: "0"}, Psk: "short", Version: 6}); err == nil {
 		if err := l.Listen(tunnel.Tunnel); err == nil {
@@ -720,8 +720,10 @@ func TestTheFieldCatalogOffersEverySnellVersionAndModeTheKernelBuilds(t *testing
 			t.Errorf("a version-6 listener in mode %s: %v", mode, err)
 		}
 	}
-	if field := catalog["proxies[snell].user-key"]; field.Kind != "text" || field.Format != "password" {
-		t.Errorf("proxies[snell].user-key: %+v, want a text kept as a password", field)
+	for _, path := range []string{"proxies[snell].userkey", "proxies[snell].user-key"} {
+		if field := catalog[path]; field.Kind != "text" || field.Format != "password" {
+			t.Errorf("%s: %+v, want a text kept as a password", path, field)
+		}
 	}
 }
 
@@ -741,7 +743,7 @@ func TestASnellV6NodeImportsFromASurgeLineAndALink(t *testing.T) {
 		"udp-relay on version 2": {"[Proxy]\nV2 = snell, v2.example.com, 443, psk=" + snellV6TestPSK + ", version=2, udp-relay=true\n", "subscriptionBody",
 			map[string]string{"type": "snell", "version": "2", "udp": ""}},
 		"a snell link": {"snell://" + snellV6TestPSK + "@v6.example.com:443?version=6&mode=unsafe-raw&reuse=1&udp=1&user-key=u1#v6-link", "singleNode",
-			map[string]string{"type": "snell", "version": "6", "reuse": "true", "udp": "true", "mode": "unsafe-raw", "user-key": "u1"}},
+			map[string]string{"type": "snell", "version": "6", "reuse": "true", "udp": "true", "mode": "unsafe-raw", "userkey": "u1"}},
 	} {
 		report := inspectProxyPayloadReport(t, tc.payload, tc.context)
 		if len(report.Proxies) != 1 || len(report.NotHonoured) != 0 {

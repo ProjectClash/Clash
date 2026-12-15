@@ -32,9 +32,21 @@ type SnellV6Client interface {
 
 var NewSnellV6Client func(SnellV6ClientOptions) (SnellV6Client, error)
 
+func takeSnellUserKeyAlias(option *SnellOption) {
+	if option.UserKeyAlias == "" {
+		return
+	}
+	if option.UserKey != "" {
+		log.Warnln("[Snell] %s writes userkey and user-key, its former name: userkey is taken", option.Name)
+	} else {
+		option.UserKey = option.UserKeyAlias
+	}
+	option.UserKeyAlias = ""
+}
+
 func warnSnellV6OnlyFields(addr string, option SnellOption) {
 	if option.Version != snellVersionV6 && option.UserKey != "" {
-		log.Warnln("[Snell] %s: user-key is version 6's; version %d ignores it", addr, option.Version)
+		log.Warnln("[Snell] %s: userkey is version 6's; version %d ignores it", addr, option.Version)
 	}
 }
 

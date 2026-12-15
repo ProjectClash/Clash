@@ -2,6 +2,7 @@ package clash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -25,12 +26,27 @@ func SelectProxy(group, name string) error {
 	if !ok {
 		return bridgeSafeError(fmt.Errorf("clash: %q is not a selectable group", group))
 	}
-	if err := selector.Set(name); err != nil {
+	if hook := selectionTestHookBeforePick; hook != nil {
+		hook()
+	}
+	err := cachefile.Cache().Select(group, name, groupStillRuns(group, proxy), func() error { return selector.Set(name) })
+	if errors.Is(err, cachefile.ErrGroupReplaced) {
+		return bridgeSafeError(fmt.Errorf("clash: %q changed with the configuration before %q was picked; pick again", group, name))
+	}
+	if err != nil {
 		return bridgeSafeError(fmt.Errorf("clash: select %q in %q: %w", name, group, err))
 	}
-	cachefile.Cache().SetSelected(group, name)
 	return nil
 }
+
+func groupStillRuns(group string, proxy C.Proxy) func() bool {
+	return func() bool {
+		live, ok := tunnel.Proxies()[group]
+		return ok && live == proxy
+	}
+}
+
+var selectionTestHookBeforePick func()
 
 func UnfixProxy(group string) error {
 	proxy, ok := tunnel.Proxies()[group]
@@ -44,8 +60,10 @@ func UnfixProxy(group string) error {
 	if _, manual := proxy.Adapter().(*outboundgroup.Selector); manual {
 		return bridgeSafeError(fmt.Errorf("clash: %q is a selector; only automatic groups unfix", group))
 	}
-	selector.ForceSet("")
-	cachefile.Cache().SetSelected(group, "")
+	err := cachefile.Cache().Select(group, "", groupStillRuns(group, proxy), func() error { selector.ForceSet(""); return nil })
+	if errors.Is(err, cachefile.ErrGroupReplaced) {
+		return bridgeSafeError(fmt.Errorf("clash: %q changed with the configuration before it was unfixed; try again", group))
+	}
 	return nil
 }
 

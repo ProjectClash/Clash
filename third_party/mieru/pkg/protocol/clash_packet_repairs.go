@@ -13,10 +13,6 @@ func SetPacketRepairs(on bool) (previous bool) { return packetRepairs.Swap(on) }
 
 func PacketRepairs() bool { return packetRepairs.Load() }
 
-func (s *Session) serverDataOpensSession(seg *segment) bool {
-	return packetRepairs.Load() && s.isClientPacketSessionOpening() && isDataProtocol(seg.Protocol())
-}
-
 func (s *Session) notePeerClose(seg *segment) {
 	if !packetRepairs.Load() || s.transportProtocol != common.PacketTransport {
 		return

@@ -3,6 +3,7 @@ package clashindex
 import (
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	C "github.com/ProjectClash/Clash/constant"
@@ -100,7 +101,7 @@ func (t *Table) Walk(metadata *C.Metadata, helper C.RuleMatchHelper, before func
 	var matchedBuffer, passedBuffer [4]uint32
 	var w walkState
 	t.stats.begin(&w)
-	host := x.hostCursors(metadata.RuleHost(), hostBuffer[:0])
+	host := x.hostCursors(strings.ToLower(metadata.RuleHost()), hostBuffer[:0])
 	ip := x.ipCursors(metadata.DstIP, 0, ipBuffer[:0])
 	matched, passed := matchedBuffer[:0], passedBuffer[:0]
 	resolver := 0

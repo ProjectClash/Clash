@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ProjectClash/Clash/common/quicpacket"
 	"github.com/ProjectClash/Clash/component/ca"
 	"github.com/ProjectClash/Clash/component/resolver"
 	C "github.com/ProjectClash/Clash/constant"
@@ -90,6 +91,7 @@ func newDoHClient(urlString string, r resolver.Resolver, preferH3 bool, params m
 		},
 		httpVersions: httpVersions,
 	}
+	quicpacket.Apply(doh.quicConfig, nil)
 
 	if params["skip-cert-verify"] == "true" {
 		doh.skipCertVerify = true

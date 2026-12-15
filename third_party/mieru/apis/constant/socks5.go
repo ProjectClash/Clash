@@ -53,3 +53,7 @@ const (
 	Socks5ReplyCommandNotSupported  byte = 7
 	Socks5ReplyAddrTypeNotSupported byte = 8
 )
+
+const (
+	Socks5MaxUDPHeaderLen = 262
+)

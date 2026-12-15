@@ -28,12 +28,13 @@ func (d *domainStrategy) Behavior() P.RuleBehavior {
 }
 
 func (d *domainStrategy) Match(metadata *C.Metadata, helper C.RuleMatchHelper) bool {
+	domain := strings.ToLower(metadata.RuleHost())
 	if m := d.mapped; m != nil {
-		has := m.set != nil && m.set.Has(metadata.RuleHost())
+		has := m.set != nil && m.set.Has(domain)
 		runtime.KeepAlive(m)
 		return has
 	}
-	return d.domainSet != nil && d.domainSet.Has(metadata.RuleHost())
+	return d.domainSet != nil && d.domainSet.Has(domain)
 }
 
 func (d *domainStrategy) Count() int {

@@ -17,21 +17,21 @@ package common
 
 import "net"
 
-type netAddr struct {
+type NetAddr struct {
 	Net string
 	Str string
 }
 
-func (a netAddr) Network() string {
+func (a NetAddr) Network() string {
 	return a.Net
 }
 
-func (a netAddr) String() string {
+func (a NetAddr) String() string {
 	return a.Str
 }
 
 func NilNetAddr() net.Addr {
-	return netAddr{}
+	return NetAddr{}
 }
 
 func IsNilNetAddr(addr net.Addr) bool {

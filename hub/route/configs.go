@@ -199,7 +199,7 @@ func pointerOrDefaultTun(p *tunSchema, def LC.Tun) LC.Tun {
 		if p.AutoRedirectIPRoute2FallbackRuleIndex != nil {
 			def.AutoRedirectIPRoute2FallbackRuleIndex = *p.AutoRedirectIPRoute2FallbackRuleIndex
 		}
-		if p.LoopbackAddress != nil {
+		if p.LoopbackAddress != nil && !tunLoopbackPatchRefused {
 			def.LoopbackAddress = *p.LoopbackAddress
 		}
 		if p.StrictRoute != nil {

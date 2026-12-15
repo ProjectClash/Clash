@@ -42,10 +42,13 @@ var errNotImplemented = errors.New("clash: not implemented yet")
 var activeCoreCount atomic.Int32
 
 type BoxService struct {
-	mu                       sync.Mutex
-	routingMu                sync.Mutex
-	platform                 PlatformInterface
-	running                  bool
+	mu        sync.Mutex
+	routingMu sync.Mutex
+	platform  PlatformInterface
+	running   bool
+
+	selectionProfile atomic.Pointer[string]
+
 	stunMu                   sync.Mutex
 	stunClosing              bool
 	stunNextID               uint64
@@ -249,7 +252,7 @@ func (s *BoxService) start(configContent string) (startErr error) {
 		startupPhase("pre-apply-config")
 		logFootprint("before applying it (providers load here)")
 		applying.Store(true)
-		executor.ApplyConfig(cfg, true)
+		s.applyConfigUnderSelectionProfile(func() { executor.ApplyConfig(cfg, true) })
 		executor.WaitBeforeTunAttach = nil
 		logFootprint("after applying it")
 		startupPhase("apply-config-done")
@@ -484,7 +487,7 @@ func (s *BoxService) reload(configContent string) error {
 		func() {
 			s.routingMu.Lock()
 			defer s.routingMu.Unlock()
-			executor.ApplyConfig(cfg, true)
+			s.applyConfigUnderSelectionProfile(func() { executor.ApplyConfig(cfg, true) })
 			applyExternalController(cfg)
 		}()
 		s.runningConfigSHA256 = configurationSHA256(configContent)

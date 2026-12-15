@@ -10,6 +10,9 @@ import (
 	"net"
 	stdHTTP "net/http"
 	stdTrace "net/http/httptrace"
+	"time"
+
+	"github.com/ProjectClash/Clash/common/quicpacket"
 
 	metaHTTP "github.com/metacubex/http"
 	metaTrace "github.com/metacubex/http/httptrace"
@@ -29,7 +32,13 @@ func NewHTTP3MeasurementClientFactory(dialer N.Dialer) (MeasurementClientFactory
 
 func newHTTP3MeasurementClientFactory(dialer N.Dialer, tlsConfig *metaTLS.Config) (MeasurementClientFactory, error) {
 	return func(connectEndpoint string, _, _ bool, readCounters, writeCounters []N.CountFunc) (*stdHTTP.Client, error) {
+		quicConfig := &quic.Config{
+			MaxIncomingStreams: -1,
+			KeepAlivePeriod:    10 * time.Second,
+		}
+		quicpacket.Apply(quicConfig, nil)
 		transport := &http3.Transport{
+			QUICConfig:             quicConfig,
 			TLSClientConfig:        cloneTLSConfig(tlsConfig),
 			DisableCompression:     true,
 			MaxResponseHeaderBytes: 1 << 20,

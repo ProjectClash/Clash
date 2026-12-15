@@ -95,6 +95,10 @@ var guardedAppCalls = map[string]func() (errored bool){
 		_, err := ProviderAgeSecretKeysJSONAtPath("")
 		return err != nil
 	},
+	"PrepareGeoSiteCacheForCategories": func() bool {
+		_, err := PrepareGeoSiteCacheForCategories("")
+		return err != nil
+	},
 }
 
 func TestEveryGuardedAppCallTurnsAPanicIntoAnError(t *testing.T) {

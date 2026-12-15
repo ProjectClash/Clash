@@ -143,7 +143,7 @@ func (entry *reuseEntry) release() {
 	}
 }
 
-func (m *ReuseManager) pickLocked() *reuseEntry {
+func (m *ReuseManager) pickLocked(now time.Time) *reuseEntry {
 	var best *reuseEntry
 	for _, entry := range m.entries {
 		if entry.isClosed() {
@@ -153,6 +153,9 @@ func (m *ReuseManager) pickLocked() *reuseEntry {
 			continue
 		}
 		if entry.maxReuseTimes > 0 && entry.reuseCount.Load() >= entry.maxReuseTimes {
+			continue
+		}
+		if !entry.unreusableAt.IsZero() && now.After(entry.unreusableAt) {
 			continue
 		}
 		if m.maxConcurrency > 0 && int(entry.openUsage.Load()) >= m.maxConcurrency {
@@ -204,7 +207,7 @@ func (m *ReuseManager) GetTransport() http.RoundTripper {
 
 	var entry *reuseEntry
 	if !m.shouldCreateLocked() {
-		entry = m.pickLocked()
+		entry = m.pickLocked(now)
 	}
 	reused := entry != nil
 

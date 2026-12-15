@@ -172,6 +172,7 @@ type DNS struct {
 	FakeIPPool6           *fakeip.Pool
 	FakeIPSkipper         *fakeip.Skipper
 	FakeIPTTL             int
+	FakeIPDisableMapping  bool
 	NameServerPolicy      []dns.Policy
 	ProxyServerNameserver []dns.NameServer
 	ProxyServerPolicy     []dns.Policy
@@ -247,6 +248,7 @@ type RawDNS struct {
 	FakeIPRange6                 string                              `yaml:"fake-ip-range6" json:"fake-ip-range6"`
 	FakeIPFilter                 []string                            `yaml:"fake-ip-filter" json:"fake-ip-filter"`
 	FakeIPFilterMode             C.FilterMode                        `yaml:"fake-ip-filter-mode" json:"fake-ip-filter-mode"`
+	FakeIPDisableMapping         bool                                `yaml:"fake-ip-disable-mapping" json:"fake-ip-disable-mapping"`
 	FakeIPTTL                    int                                 `yaml:"fake-ip-ttl" json:"fake-ip-ttl"`
 	DefaultNameserver            []string                            `yaml:"default-nameserver" json:"default-nameserver"`
 	CacheAlgorithm               string                              `yaml:"cache-algorithm" json:"cache-algorithm"`
@@ -257,6 +259,8 @@ type RawDNS struct {
 	DirectNameServer             []string                            `yaml:"direct-nameserver" json:"direct-nameserver"`
 	DirectNameServerFollowPolicy bool                                `yaml:"direct-nameserver-follow-policy" json:"direct-nameserver-follow-policy"`
 	ClashSSIDNameservers *orderedmap.OrderedMap[string, any] `yaml:"x-clash-ssid-nameservers" json:"x-clash-ssid-nameservers"`
+
+	ClashAlwaysFakeIP []string `yaml:"x-clash-always-fake-ip" json:"x-clash-always-fake-ip"`
 
 	ClashAnswerSVCB       *bool `yaml:"x-clash-answer-svcb" json:"x-clash-answer-svcb"`
 	ClashAnswerOtherTypes *bool `yaml:"x-clash-answer-other-types" json:"x-clash-answer-other-types"`
@@ -560,8 +564,8 @@ func DefaultRawConfig() *RawConfig {
 				"tls://223.5.5.5:853",
 			},
 			FakeIPFilter: []string{
-				"dns.msftnsci.com",
-				"www.msftnsci.com",
+				"dns.msftncsi.com",
+				"www.msftncsi.com",
 				"www.msftconnecttest.com",
 			},
 			FakeIPFilterMode: C.FilterBlackList,
@@ -1690,8 +1694,11 @@ func parseDNS(rawCfg *RawConfig, ruleProviders map[string]P.RuleProvider) (*DNS,
 			skipper.Host = host
 		}
 
+		skipper.Always = parseAlwaysFakeIP(cfg.ClashAlwaysFakeIP, ruleProviders)
+
 		dnsCfg.FakeIPSkipper = skipper
 		dnsCfg.FakeIPTTL = cfg.FakeIPTTL
+		dnsCfg.FakeIPDisableMapping = cfg.FakeIPDisableMapping
 
 		if dnsCfg.FakeIPRange.IsValid() {
 			pool, err := fakeip.New(fakeip.Options{
@@ -2121,6 +2128,19 @@ func parseIPRuleSet(domainSetName string, adapterName string, ruleProviders map[
 		}
 	}
 	return RP.NewRuleSet(domainSetName, adapterName, false, true)
+}
+
+func parseAlwaysFakeIP(names []string, ruleProviders map[string]P.RuleProvider) []C.DomainMatcher {
+	var matchers []C.DomainMatcher
+	for _, name := range names {
+		matcher, err := parseDomainRuleSet(name, "dns.x-clash-always-fake-ip", ruleProviders)
+		if err != nil {
+			log.Warnln("dns.x-clash-always-fake-ip: %s, passed over", err)
+			continue
+		}
+		matchers = append(matchers, matcher)
+	}
+	return matchers
 }
 
 func parseDomainRuleSet(domainSetName string, adapterName string, ruleProviders map[string]P.RuleProvider) (C.DomainMatcher, error) {

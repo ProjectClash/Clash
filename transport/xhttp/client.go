@@ -15,6 +15,7 @@ import (
 
 	"github.com/ProjectClash/Clash/common/contextutils"
 	"github.com/ProjectClash/Clash/common/httputils"
+	"github.com/ProjectClash/Clash/common/quicpacket"
 
 	"github.com/metacubex/http"
 	"github.com/metacubex/http/httptrace"
@@ -165,12 +166,14 @@ func NewTransport(dialRaw DialRawFunc, wrapTLS WrapTLSFunc, dialQUIC DialQUICFun
 		if keepAlivePeriod < 0 {
 			keepAlivePeriod = 0
 		}
+		quicConfig := &quic.Config{
+			MaxIncomingStreams: -1, // don't allow the server to create bidirectional streams
+			KeepAlivePeriod:    keepAlivePeriod,
+			MaxIdleTimeout:     ConnIdleTimeout,
+		}
+		quicpacket.Apply(quicConfig, nil)
 		return &http3.Transport{
-			QUICConfig: &quic.Config{
-				MaxIncomingStreams: -1, // don't allow the server to create bidirectional streams
-				KeepAlivePeriod:    keepAlivePeriod,
-				MaxIdleTimeout:     ConnIdleTimeout,
-			},
+			QUICConfig: quicConfig,
 			Dial: func(ctx context.Context, addr string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
 				return dialQUIC(ctx, cfg)
 			},

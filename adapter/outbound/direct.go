@@ -3,7 +3,9 @@ package outbound
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
+	"runtime"
 
 	"github.com/ProjectClash/Clash/component/dialer"
 	"github.com/ProjectClash/Clash/component/loopback"
@@ -57,14 +59,31 @@ func (d *Direct) ListenPacketContext(ctx context.Context, metadata *C.Metadata) 
 	}
 	logicalRemote := metadata.AddrPort()
 	physicalRemote := netip.AddrPortFrom(physicalDestination, metadata.DstPort)
-	pc, err := dialer.NewDialer(d.DialOptions()...).ListenPacket(ctx, "udp", "", physicalRemote)
+	packetDialer := dialer.NewDialer(d.DialOptions()...)
+	pc, err := directListenPacket(ctx, packetDialer, physicalRemote)
 	if err != nil {
 		return nil, err
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
+		// The outbound socket listens on a wildcard address, so it also receives datagrams sent to
+		// local addresses such as the TUN address. If it gets the session's source port (macOS picks
+		// IPv6 ephemeral ports without checking IPv4 sockets), then once the client closes, packets
+		if addr, ok := pc.LocalAddr().(interface{ AddrPort() netip.AddrPort }); ok && addr.AddrPort().Port() == metadata.SrcPort {
+			conflict := pc
+			defer conflict.Close()
+			if pc, err = directListenPacket(ctx, packetDialer, physicalRemote); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if physicalRemote != logicalRemote {
 		pc = newPhysicalAddressPacketConn(pc, logicalRemote, physicalRemote)
 	}
 	return d.loopBack.NewPacketConn(NewPacketConn(pc, d)), nil
+}
+
+var directListenPacket = func(ctx context.Context, packetDialer dialer.Dialer, remote netip.AddrPort) (net.PacketConn, error) {
+	return packetDialer.ListenPacket(ctx, "udp", "", remote)
 }
 
 func (d *Direct) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {

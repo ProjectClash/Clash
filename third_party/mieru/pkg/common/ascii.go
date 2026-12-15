@@ -22,7 +22,7 @@ const (
 	PrintableCharSup = 0x7E
 	printableCharLen = PrintableCharSup - PrintableCharSub + 1
 
-	Common64Set = "CCOzB3KKr9NDAgVnJcCn9ib37T1JH6vRSVx8YaNnXbfo6yFU1EHPy2r3D5LM1Qi4"
+	Common64Set = "WKYu29q87rl6ifoVgGGyiAN7JwYx8sgTSAebhHsySEeTfZKzWDOzhX6D1xneQlx0"
 
 	printableUint16Limit = 1<<16 - (1<<16)%printableCharLen
 	printableRandBatch   = 128

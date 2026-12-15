@@ -498,7 +498,6 @@ func (s *ForwardStage) install(key flowKey, packet *forwardPacket, raw []byte, m
 					s.exhaustedLogAt = now
 					d.logger.Warn("port selector range exhausted, rejecting flow to ", packet.destination)
 				}
-				s.installSimple(key, ActionReject, packet.protocol, now)
 				s.stageReject(packet, raw, meta)
 				return true
 			}

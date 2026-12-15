@@ -117,7 +117,7 @@ func (c *classicalStrategy) Behavior() P.RuleBehavior {
 
 func (c *classicalStrategy) Match(metadata *C.Metadata, helper C.RuleMatchHelper) bool {
 	if !c.indexed {
-		host := metadata.RuleHost()
+		host := strings.ToLower(metadata.RuleHost())
 		n := 0
 		for _, other := range c.others {
 			for ; n < len(c.names) && c.names[n].line < other.line; n++ {
@@ -136,7 +136,7 @@ func (c *classicalStrategy) Match(metadata *C.Metadata, helper C.RuleMatchHelper
 		}
 		return false
 	}
-	domainLine, domainMatched := c.firstDomainLine(metadata.RuleHost())
+	domainLine, domainMatched := c.firstDomainLine(strings.ToLower(metadata.RuleHost()))
 	for i := range c.steps {
 		step := &c.steps[i]
 		if domainMatched && step.line > domainLine {

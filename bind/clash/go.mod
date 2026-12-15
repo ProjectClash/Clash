@@ -2,22 +2,22 @@ module github.com/ProjectClash/Clash/bind/clash
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/coder/websocket v1.8.12
 	github.com/dlclark/regexp2 v1.12.0
 	github.com/easytier/easytier/easytier-go v0.0.0-20261111015056-2abb1676b475
-	github.com/enfein/mieru/v3 v3.39.0
+	github.com/enfein/mieru/v3 v3.40.0
 	github.com/google/pprof v0.0.0-20240727154555-813a5fbdbec8
 	github.com/klauspost/compress v1.20.2
 	github.com/metacubex/chi v0.1.1
 	github.com/metacubex/connect-ip-go v0.0.0-20260727083417-67ccdb0cf771
 	github.com/metacubex/http v0.1.8
-	github.com/ProjectClash/Clash v1.19.34
+	github.com/ProjectClash/Clash v1.19.35
 	github.com/metacubex/quic-go v0.61.1-0.20260727080200-2548683b76f4
 	github.com/metacubex/sing v0.5.9
-	github.com/metacubex/sing-shadowsocks v0.2.13
+	github.com/metacubex/sing-shadowsocks v0.2.14
 	github.com/metacubex/sing-shadowsocks2 v0.2.8
 	github.com/metacubex/sing-tun v0.4.29
 	github.com/metacubex/smux v0.0.0-20260105030934-d0c8756d3141
@@ -36,10 +36,10 @@ require (
 	github.com/sirupsen/logrus v1.9.4
 	github.com/yosida95/uritemplate/v3 v3.0.2
 	go.yaml.in/yaml/v3 v3.0.5
-	golang.org/x/crypto v0.57.0
-	golang.org/x/net v0.60.0
-	golang.org/x/sys v0.48.0
-	golang.org/x/tools v0.49.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
+	golang.org/x/sys v0.50.0
+	golang.org/x/tools v0.52.0
 	google.golang.org/protobuf v1.34.2
 )
 
@@ -106,7 +106,7 @@ require (
 	github.com/metacubex/sing-wireguard v0.0.0-20261002050126-e5fa1a607406 // indirect
 	github.com/metacubex/tfo-go v0.0.0-20261026151606-08d83ec08c84 // indirect
 	github.com/metacubex/utls v1.9.0-alpha.1 // indirect
-	github.com/metacubex/wazero v0.0.0-20260628025728-9ae6bdcf2a7d // indirect
+	github.com/metacubex/wazero v0.0.0-20261211153333-8380624ed325 // indirect
 	github.com/metacubex/yamux v0.0.0-20250918083631-dd5f17c0be49 // indirect
 	github.com/metacubex/zerotier-go v0.0.0-20260813124750-13fa6f45da5f // indirect
 	github.com/mitchellh/go-ps v1.0.0 // indirect
@@ -137,10 +137,10 @@ require (
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
 	golang.org/x/exp v0.0.0-20240904232852-e7e105dedf7e // indirect
-	golang.org/x/mod v0.41.0 // indirect
-	golang.org/x/sync v0.23.0 // indirect
-	golang.org/x/term v0.46.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/mod v0.42.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/term v0.48.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.10.0 // indirect
 )
 
@@ -183,8 +183,16 @@ replace github.com/metacubex/sing-quic => ../../third_party/sing-quic
 // reuse-settings holds its connection for up to 300 s.
 replace github.com/metacubex/http => ../../third_party/metacubex-http
 
-// v3.39.0, as v3.38.1 did, queues what a stream session received and its application has not read by
+// v3.40.0, as v3.39.0 and v3.38.1 did, queues what a stream session received and its application has not read by
 // the segment, with no bound in bytes, and a client records every segment in a replay
 // cache it never consults; the snapshot bounds the one and skips the other where the
 // tunnel asks for it.
 replace github.com/enfein/mieru/v3 => ../../third_party/mieru
+
+// v0.61.1-0.20260727080200-2548683b76f4 advertises a max_udp_payload_size of 1452 whatever the
+// path holds and probes up to it, and nothing brings a connection back when the path starts to
+// drop the large packets; the snapshot lets a client advertise less.
+replace github.com/metacubex/quic-go => ../../third_party/quic-go
+
+// ShadowQUIC's QUIC, the same code as metacubex/quic-go with JLS: the same snapshot change.
+replace github.com/metacubex/jls-quic-go => ../../third_party/jls-quic-go

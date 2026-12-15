@@ -59,6 +59,7 @@ type StreamUnderlay struct {
 	serverUsers      *serveruser.Registry
 	serverUserSource serveruser.Source
 	serverUserPolicy serveruser.Policy
+	clientAddrString string
 }
 
 var _ Underlay = &StreamUnderlay{}
@@ -179,7 +180,28 @@ func (t *StreamUnderlay) RunEventLoop(ctx context.Context) error {
 	if t.conn == nil {
 		return stderror.ErrNullPointer
 	}
-	defer t.conn.Close()
+	var serverAuthFailure string
+	var drain bool
+	defer func() {
+		if serverAuthFailure != "" {
+			t.logServerAuthResult(serverAuthFailure, 0)
+		}
+
+		if drain {
+			drained, drainErr := t.drainAfterError()
+			drainContext := t.String()
+			if drainContext != "" {
+				if drainErr != nil {
+					log.Debugf("%s read after stream error failed to complete: %v", drainContext, drainErr)
+				} else if drained > 0 {
+					log.Debugf("%s read at least %d bytes after stream error", drainContext, drained)
+				}
+			}
+		}
+
+		_ = t.conn.Close()
+		t.logServerTrafficSummaryAfterClose()
+	}()
 
 	for {
 		select {
@@ -208,9 +230,8 @@ func (t *StreamUnderlay) RunEventLoop(ctx context.Context) error {
 			if errType == stderror.UNKNOWN_ERROR {
 				panic(fmt.Sprintf("%v got unexpected error type UNKNOWN_ERROR", t))
 			}
-			if errType == stderror.CRYPTO_ERROR || errType == stderror.REPLAY_ERROR {
-				t.drainAfterError()
-			}
+			serverAuthFailure = t.serverAuthFailureReason(err, errType)
+			drain = errType == stderror.CRYPTO_ERROR || errType == stderror.REPLAY_ERROR
 			return fmt.Errorf("readOneSegment() failed: %w", err)
 		} else if seg == nil {
 			continue
@@ -220,6 +241,7 @@ func (t *StreamUnderlay) RunEventLoop(ctx context.Context) error {
 		}
 		if seg.serverUserAuthentication.Valid() {
 			if err := validateNewServerSessionSegment(seg); err != nil {
+				serverAuthFailure = t.serverAuthFailureReason(err, stderror.PROTOCOL_ERROR)
 				return stderror.WrapErrorWithType(err, stderror.PROTOCOL_ERROR)
 			}
 		}
@@ -303,14 +325,6 @@ func (t *StreamUnderlay) onOpenSessionRequest(seg *segment) error {
 	return nil
 }
 
-func (t *StreamUnderlay) commitServerUserAuthentication(seg *segment) {
-	if seg == nil || !seg.serverUserAuthentication.Valid() {
-		return
-	}
-	t.serverUserPolicy = seg.serverUserAuthentication.Policy()
-	seg.serverUserAuthentication.Record()
-}
-
 func (t *StreamUnderlay) onOpenSessionResponse(seg *segment) error {
 	if !t.isClient {
 		return stderror.ErrInvalidOperation
@@ -342,6 +356,76 @@ func (t *StreamUnderlay) onCloseSession(seg *segment) error {
 		log.Tracef("%v ignored closeSessionRequest or closeSessionResponse segment for closed session %d", t, sessionID)
 	}
 	return nil
+}
+
+func (t *StreamUnderlay) commitServerUserAuthentication(seg *segment) {
+	if seg == nil || !seg.serverUserAuthentication.Valid() {
+		return
+	}
+	t.serverUserPolicy = seg.serverUserAuthentication.Policy()
+	seg.serverUserAuthentication.Record()
+	sessionID, _ := seg.SessionID()
+	t.logServerAuthResult("", sessionID)
+}
+
+func (t *StreamUnderlay) logServerAuthResult(failureReason string, sessionID uint32) {
+	if !log.IsLevelEnabled(log.DebugLevel) || t.LocalAddr() == nil || t.RemoteAddr() == nil {
+		return
+	}
+
+	if failureReason != "" {
+		log.WithFields(log.Fields{
+			"local":  t.LocalAddr().String(),
+			"remote": t.RemoteAddr().String(),
+			"reason": failureReason,
+		}).Debugf("TCP authentication failed.")
+		return
+	}
+
+	log.WithFields(log.Fields{
+		"user":    t.serverUserPolicy.Name(),
+		"local":   t.LocalAddr().String(),
+		"remote":  t.RemoteAddr().String(),
+		"session": sessionID,
+	}).Debugf("TCP authentication succeeded.")
+}
+
+func (t *StreamUnderlay) logServerTrafficSummaryAfterClose() {
+	username := t.serverUserPolicy.Name()
+	if !log.IsLevelEnabled(log.DebugLevel) || t.isClient || username == "" || t.clientAddrString == "" {
+		return
+	}
+	conn, ok := t.conn.(*common.IdleTrackingConn)
+	if !ok {
+		return
+	}
+
+	t.sendMutex.Lock()
+	upload, download := conn.ByteCounts()
+	t.sendMutex.Unlock()
+
+	log.WithFields(log.Fields{
+		"user":          username,
+		"remote":        t.clientAddrString,
+		"uploadBytes":   upload,
+		"downloadBytes": download,
+	}).Debugf("TCP connection closed.")
+}
+
+func (t *StreamUnderlay) serverAuthFailureReason(err error, errType stderror.ErrorType) string {
+	if !log.IsLevelEnabled(log.DebugLevel) || t.isClient || t.serverUserPolicy.Name() != "" {
+		return ""
+	}
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+		return ""
+	}
+	conn, ok := t.conn.(*common.IdleTrackingConn)
+	if ok && errors.Is(err, io.EOF) {
+		if read, _ := conn.ByteCounts(); read == 0 {
+			return ""
+		}
+	}
+	return errType.String()
 }
 
 func (t *StreamUnderlay) readOneSegment() (*segment, error) {
@@ -811,7 +895,7 @@ func (t *StreamUnderlay) writeWithPossibleFragment(dataToSend []byte) error {
 	return nil
 }
 
-func (t *StreamUnderlay) drainAfterError() {
+func (t *StreamUnderlay) drainAfterError() (int, error) {
 	timeoutMillis := rng.IntRange(1000, 10000)
 	timeoutMillis += rng.FixedIntVH(50000)
 	t.conn.SetReadDeadline(time.Now().Add(time.Duration(timeoutMillis) * time.Millisecond))
@@ -824,13 +908,9 @@ func (t *StreamUnderlay) drainAfterError() {
 	minRead += rng.FixedIntVH(256)
 
 	if minRead > 0 {
-		n, err := io.ReadAtLeast(t.conn, buf, minRead)
-		if err != nil {
-			log.Debugf("%v read after stream error failed to complete: %v", t, err)
-		} else {
-			log.Debugf("%v read at least %d bytes after stream error", t, n)
-		}
+		return io.ReadAtLeast(t.conn, buf, minRead)
 	}
+	return 0, nil
 }
 
 func (t *StreamUnderlay) cleanSessions() {

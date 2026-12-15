@@ -61,6 +61,10 @@ func (o *goMemoryIO) wait(timeout time.Duration, events []goSocketEvent) (bool, 
 	return ready, 0, err
 }
 
+func (o *goMemoryIO) setDeviceReadEnabled(enabled bool) error {
+	return nil
+}
+
 func (o *goMemoryIO) registerSocket(socket *goSocket, token uint32, interest uint8) error {
 	return nil
 }

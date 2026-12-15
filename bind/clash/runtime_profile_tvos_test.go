@@ -358,3 +358,12 @@ func TestNoSocketOperationTakesTheUnresolvedPathname(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyTheIOSPacketTunnelRefusesATunLoopbackPatch(t *testing.T) {
+	for _, profile := range allRuntimeProfiles() {
+		want := profile == runtimeProfileIOSPacketTunnel
+		if got := profile.refusesTunLoopbackPatch(); got != want {
+			t.Errorf("%s: refusesTunLoopbackPatch() = %v, want %v", profile, got, want)
+		}
+	}
+}

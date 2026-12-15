@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ProjectClash/Clash/common/quicpacket"
 	"github.com/ProjectClash/Clash/component/dialer"
 	"net"
 	"net/netip"
@@ -246,6 +247,7 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
 			MaxConnectionReceiveWindow:     option.MaxConnectionReceiveWindow,
 		}
 		fillQUICDefaultReceiveWindows(quicConfig)
+		quicpacket.Apply(quicConfig, nil)
 
 		clientOptions := hysteria2.ClientOptions{
 			Context:            context.TODO(),

@@ -6,6 +6,7 @@ import (
 	"net"
 	"runtime"
 
+	"github.com/ProjectClash/Clash/common/quicpacket"
 	"github.com/ProjectClash/Clash/transport/tuic/common"
 	"github.com/ProjectClash/Clash/transport/vmess"
 
@@ -20,15 +21,17 @@ func (c *Client) quicRoundTripper(tlsConfig *vmess.TLSConfig, congestionControlN
 	if err != nil {
 		return err
 	}
+	quicConfig := &quic.Config{
+		Versions:                   []quic.Version{quic.Version1},
+		MaxIdleTimeout:             DefaultQuicMaxIdleTimeout,
+		InitialStreamReceiveWindow: DefaultQuicStreamReceiveWindow,
+		DisablePathMTUDiscovery:    !(runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin"),
+		Allow0RTT:                  false,
+	}
+	quicpacket.Apply(quicConfig, nil)
 	c.roundTripper = &http3.Transport{
 		TLSClientConfig: stdConfig,
-		QUICConfig: &quic.Config{
-			Versions:                   []quic.Version{quic.Version1},
-			MaxIdleTimeout:             DefaultQuicMaxIdleTimeout,
-			InitialStreamReceiveWindow: DefaultQuicStreamReceiveWindow,
-			DisablePathMTUDiscovery:    !(runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin"),
-			Allow0RTT:                  false,
-		},
+		QUICConfig:      quicConfig,
 		Dial: func(ctx context.Context, addr string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
 			err := tlsConfig.ECH.ClientHandle(ctx, tlsCfg)
 			if err != nil {

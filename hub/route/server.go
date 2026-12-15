@@ -61,6 +61,12 @@ func SetGeoUpdaterAllowed(allowed bool) {
 	geoUpdaterAllowed = allowed
 }
 
+var tunLoopbackPatchRefused = false
+
+func SetTunLoopbackPatchRefused(refused bool) {
+	tunLoopbackPatchRefused = refused
+}
+
 type Traffic struct {
 	Up        int64 `json:"up"`
 	Down      int64 `json:"down"`

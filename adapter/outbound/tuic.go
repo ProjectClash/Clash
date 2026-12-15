@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ProjectClash/Clash/common/quicpacket"
 	"github.com/ProjectClash/Clash/component/ca"
 	"github.com/ProjectClash/Clash/component/ech"
 	C "github.com/ProjectClash/Clash/constant"
@@ -60,7 +61,7 @@ type TuicOption struct {
 	PrivateKey           string     `proxy:"private-key,omitempty"`
 	ReceiveWindowConn    int        `proxy:"recv-window-conn,omitempty"`
 	ReceiveWindow        int        `proxy:"recv-window,omitempty"`
-	DisableMTUDiscovery  bool       `proxy:"disable-mtu-discovery,omitempty"`
+	DisableMTUDiscovery  *bool      `proxy:"disable-mtu-discovery,omitempty"`
 	MaxDatagramFrameSize int        `proxy:"max-datagram-frame-size,omitempty"`
 	SNI                  string     `proxy:"sni,omitempty"`
 	ECHOpts              ECHOptions `proxy:"ech-opts,omitempty"`
@@ -114,6 +115,12 @@ func (t *Tuic) dial(ctx context.Context) (quicConn *quic.Conn, err error) {
 	tlsConfig, quicConfig, err := t.clashDialConfigs()
 	if err != nil {
 		return nil, err
+	}
+	if t.echConfig != nil {
+		tlsConfig = tlsConfig.Clone()
+		if err = t.echConfig.ClientHandle(ctx, tlsConfig); err != nil {
+			return nil, err
+		}
 	}
 	_, quicConn, err = common.DialQuic(ctx, t.addr, t.DialOptions(), t.dialer, tlsConfig, quicConfig, common.DialQuicOption{Early: t.option.ReduceRtt})
 	if err != nil {
@@ -176,10 +183,10 @@ func newTuicQUICConfig(option *TuicOption) *quic.Config {
 		MaxIncomingStreams:             quicMaxOpenStreams,
 		MaxIncomingUniStreams:          quicMaxOpenStreams,
 		KeepAlivePeriod:                time.Duration(option.HeartbeatInterval) * time.Millisecond,
-		DisablePathMTUDiscovery:        option.DisableMTUDiscovery,
 		MaxDatagramFrameSize:           int64(option.MaxDatagramFrameSize),
 		EnableDatagrams:                true,
 	}
+	quicpacket.Apply(quicConfig, option.DisableMTUDiscovery)
 	if option.ReceiveWindowConn == 0 {
 		quicConfig.InitialStreamReceiveWindow = tuic.DefaultStreamReceiveWindow / 10
 		quicConfig.MaxStreamReceiveWindow = tuic.DefaultStreamReceiveWindow

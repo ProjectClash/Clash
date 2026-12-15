@@ -97,13 +97,18 @@ func updateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := selector.Set(req.Name); err != nil {
+	err := cachefile.Cache().Select(proxy.Name(), req.Name, groupStillRuns(proxy), func() error { return selector.Set(req.Name) })
+	if errors.Is(err, cachefile.ErrGroupReplaced) {
+		render.Status(r, http.StatusConflict)
+		render.JSON(w, r, newError("Selector update error: the configuration changed; select again"))
+		return
+	}
+	if err != nil {
 		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, newError(fmt.Sprintf("Selector update error: %s", err.Error())))
 		return
 	}
 
-	cachefile.Cache().SetSelected(proxy.Name(), req.Name)
 	if SwitchProxiesCallback != nil {
 		// refresh tray menu
 		go SwitchProxiesCallback(proxy.Name(), req.Name)
@@ -179,8 +184,11 @@ func getProxyDelay(w http.ResponseWriter, r *http.Request) {
 func unfixedProxy(w http.ResponseWriter, r *http.Request) {
 	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
 	if selectAble, ok := proxy.Adapter().(outboundgroup.SelectAble); ok && proxy.Type() != C.Selector {
-		selectAble.ForceSet("")
-		cachefile.Cache().SetSelected(proxy.Name(), "")
+		if errors.Is(cachefile.Cache().Select(proxy.Name(), "", groupStillRuns(proxy), func() error { selectAble.ForceSet(""); return nil }), cachefile.ErrGroupReplaced) {
+			render.Status(r, http.StatusConflict)
+			render.JSON(w, r, newError("the configuration changed; try again"))
+			return
+		}
 		render.NoContent(w, r)
 		return
 	}

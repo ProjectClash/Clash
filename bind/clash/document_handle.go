@@ -32,7 +32,7 @@ func OpenDocumentForIOS(text string) (*DocumentHandle, error) {
 			return &DocumentHandle{state: &documentHandleState{
 				original: text, originalRoot: edit.node, text: text, root: edit.node, exact: true,
 				edit: &parsedYAML{
-					text: text, root: edit.root, lines: edit.lines, final: edit.final, bom: edit.bom,
+					text: text, root: edit.root, lines: edit.lines, eol: edit.eol, final: edit.final, bom: edit.bom,
 					editable: true, aliases: holdsAliases(edit.root),
 				},
 			}}, nil

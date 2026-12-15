@@ -53,6 +53,7 @@ func startControlPlane(cfg *config.Config, path string) error {
 	}
 	route.SetEmbedMode(true)
 	route.SetGeoUpdaterAllowed(!currentRuntimeProfile().inheritsIOSPacketTunnelBehavior())
+	route.SetTunLoopbackPatchRefused(currentRuntimeProfile().refusesTunLoopbackPatch())
 	server := recreateControlPlane(cfg, socket)
 	if server.Addr != "" || server.TLSAddr != "" {
 		log.Infoln("[Apple] external-controller listening as configured: addr=%q tls=%q", server.Addr, server.TLSAddr)

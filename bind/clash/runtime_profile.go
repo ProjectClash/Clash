@@ -67,6 +67,10 @@ func (profile runtimeProfile) inheritsIOSPacketTunnelBehavior() bool {
 	return profile == runtimeProfileIOSPacketTunnel || profile == runtimeProfileTVOSPacketTunnel
 }
 
+func (profile runtimeProfile) refusesTunLoopbackPatch() bool {
+	return profile == runtimeProfileIOSPacketTunnel
+}
+
 func currentRuntimeProfile() runtimeProfile {
 	return runtimeProfile(setupRuntimeProfile.Load())
 }

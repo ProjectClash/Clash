@@ -219,7 +219,7 @@ var proxyImportQueryFieldLedger = &lazyValue[map[string]map[string]struct{}]{bui
 			"title", "remark", "remarks", "name", "tfo", "fastopen", "psk", "password", "version", "v",
 			"udp", "reuse", "obfs", "obfs-mode", "obfsParam", "obfs-host", "peer", "sni", "plugin",
 			"security", "alpn", "keepalive", "fingerprint", "hpkp", "pbk", "publicKey", "sid", "shortId",
-			"mode", "user-key",
+			"mode", "userkey", "user-key",
 		),
 		"vless": queryFieldSet(
 			"title", "remark", "remarks", "name", "tfo", "fastopen", "udp", "uot", "padding", "fragment",
@@ -2913,11 +2913,8 @@ func normalizeShareLinkPortRange(link string, supportsHopping bool) (string, str
 	if at := strings.LastIndex(authority, "@"); at >= 0 {
 		userinfo, authority = authority[:at+1], authority[at+1:]
 	}
-	if strings.Contains(authority, "]") {
-		return link, "", false
-	}
 	colon := strings.LastIndex(authority, ":")
-	if colon < 0 {
+	if colon < 0 || colon < strings.LastIndex(authority, "]") {
 		return link, "", false
 	}
 	host, spec := authority[:colon], authority[colon+1:]
@@ -3848,12 +3845,14 @@ func parseSnellShareLink(link string) (map[string]any, error) {
 	if queryBoolean(query, "reuse") {
 		proxy["reuse"] = true
 	}
-	for _, key := range []string{"mode", "user-key"} {
-		if value := query.Get(key); value != "" {
+	for _, key := range []struct{ query, field string }{{"mode", "mode"}, {"userkey", "userkey"}, {"user-key", "userkey"}} {
+		if value := query.Get(key.query); value != "" {
 			if version, _ := proxy["version"].(int); version != 6 {
-				return nil, unsupportedProxyImportField("snell."+key, key+" is version 6's")
+				return nil, unsupportedProxyImportField("snell."+key.query, key.query+" is version 6's")
 			}
-			proxy[key] = value
+			if _, written := proxy[key.field]; !written {
+				proxy[key.field] = value
+			}
 		}
 	}
 	mode := firstQueryValue(query, "obfs", "obfs-mode")
