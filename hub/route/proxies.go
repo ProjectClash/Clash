@@ -97,7 +97,9 @@ func updateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := cachefile.Cache().Select(proxy.Name(), req.Name, groupStillRuns(proxy), func() error { return selector.Set(req.Name) })
+	err := cachefile.SelectIn(nil, proxy.Name(), req.Name, cachefile.GroupLive(groupStillRuns(proxy)), func() (func(context.Context), error) {
+		return outboundgroup.SetDeferringMeasurement(selector, req.Name)
+	})
 	if errors.Is(err, cachefile.ErrGroupReplaced) {
 		render.Status(r, http.StatusConflict)
 		render.JSON(w, r, newError("Selector update error: the configuration changed; select again"))

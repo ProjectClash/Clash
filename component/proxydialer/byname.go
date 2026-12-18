@@ -28,6 +28,9 @@ func (d byNameProxyDialer) DialContext(ctx context.Context, network, address str
 	if !ok {
 		return nil, fmt.Errorf("proxyName[%s] not found", d.proxyName)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return New(proxy, true).DialContext(ctx, network, address)
 }
 
@@ -42,6 +45,7 @@ func (d byNameProxyDialer) ListenPacket(ctx context.Context, network, address st
 	}
 	return New(proxy, true).ListenPacket(ctx, network, address, rAddrPort)
 }
+
 
 func lookupByName(tunnel Tunnel, name string) (C.Proxy, bool) {
 	if lookup, ok := tunnel.(interface{ LookupProxy(string) (C.Proxy, bool) }); ok {

@@ -24,6 +24,7 @@ var (
 
 type portNAT struct {
 	port       Port
+	routed     bool
 	references int
 	hasher     maphash.Hasher[flowKey]
 	shardMask  uint32
@@ -53,6 +54,7 @@ type natSelector struct {
 }
 
 type natMappingKey struct {
+	user        string
 	dispatcher  *ForwardDispatcher
 	portAddress netip.Addr
 	client      netip.AddrPort
@@ -82,8 +84,10 @@ func acquirePortNAT(port Port) *portNAT {
 		for shardCount < runtime.GOMAXPROCS(0) {
 			shardCount <<= 1
 		}
+		_, routed := port.(RoutedPort)
 		nat = &portNAT{
 			port:      port,
+			routed:    routed,
 			hasher:    maphash.NewHasher[flowKey](),
 			shardMask: uint32(shardCount - 1),
 			shards:    make([]natShard, shardCount),
@@ -201,7 +205,7 @@ func allocateSelector(ranges []SelectorRange, counter *uint32, claim func(candid
 	return false
 }
 
-func (n *portNAT) reserve(dispatcher *ForwardDispatcher, protocol uint8, portAddress netip.Addr, client netip.AddrPort, server netip.AddrPort) (natReservation, bool) {
+func (n *portNAT) reserve(dispatcher *ForwardDispatcher, protocol uint8, portAddress netip.Addr, client netip.AddrPort, server netip.AddrPort, user string) (natReservation, bool) {
 	reservation := natReservation{
 		selectorKey: natSelectorKey{protocol: protocol, portAddress: portAddress},
 	}
@@ -209,6 +213,7 @@ func (n *portNAT) reserve(dispatcher *ForwardDispatcher, protocol uint8, portAdd
 	var mappingKey natMappingKey
 	if isUDP {
 		mappingKey = natMappingKey{
+			user:        user,
 			dispatcher:  dispatcher,
 			portAddress: portAddress,
 			client:      client,
@@ -237,7 +242,13 @@ func (n *portNAT) reserve(dispatcher *ForwardDispatcher, protocol uint8, portAdd
 		}
 	}
 	ranges, ranged := n.selectorRanges(protocol)
-	reserver, hasReserver := portCapability[PortWithSelectorReservation](n.port)
+	var (
+		reserver    PortWithSelectorReservation
+		hasReserver bool
+	)
+	if !n.routed {
+		reserver, hasReserver = portCapability[PortWithSelectorReservation](n.port)
+	}
 	claim := func(candidate uint16) bool {
 		selectorKey := natSelectorKey{protocol: protocol, portAddress: portAddress, selector: candidate}
 		reverseKey := n.reverseKeyFor(protocol, portAddress, server, candidate)
@@ -329,6 +340,9 @@ func (n *portNAT) release(flow *forwardFlow) {
 	delete(n.selectors, flow.selectorKey)
 	if mapping != nil {
 		delete(n.mappings, mapping.key)
+	}
+	if n.routed {
+		return
 	}
 	reserver, hasReserver := portCapability[PortWithSelectorReservation](n.port)
 	if hasReserver {

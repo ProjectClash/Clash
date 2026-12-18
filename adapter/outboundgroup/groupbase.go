@@ -234,8 +234,8 @@ func (gb *GroupBase) membersAndGeneration(touch bool) (C.ProxyList, uint64) {
 			p := proxies.At(i)
 			mType := p.Type().String()
 			declared := ""
-			if placeholder, ok := p.Adapter().(interface{ ClashDeclaredType() C.AdapterType }); ok {
-				declared = placeholder.ClashDeclaredType().String()
+			if declaredType, ok := outbound.DeclaredType(p.Adapter()); ok {
+				declared = declaredType.String()
 			}
 			for _, excludeType := range gb.excludeTypeArray {
 				if strings.EqualFold(mType, excludeType) || (declared != "" && strings.EqualFold(declared, excludeType)) {

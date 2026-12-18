@@ -396,13 +396,16 @@ type goSentDescriptor struct {
 
 const (
 	goDescriptorBlockCapacity  = 64
+	goMaxDescriptorBlocks      = 32
 	goScoreboardInlineCapacity = 16
 )
 
 type goDescriptorBlock [goDescriptorBlockCapacity]goSentDescriptor
 
 type goDescriptorRing struct {
-	blocks         [goDescriptorRingCapacity / goDescriptorBlockCapacity]atomic.Pointer[goDescriptorBlock]
+	blocks         [goMaxDescriptorBlocks]atomic.Pointer[goDescriptorBlock]
+	blockMask      uint32
+	capacity       uint32
 	pool           *goDescriptorPool
 	head           atomic.Uint32
 	tail           atomic.Uint32
@@ -428,7 +431,7 @@ func (p *goDescriptorPool) release(block *goDescriptorBlock) {
 }
 
 func (r *goDescriptorRing) release() {
-	for index := range r.blocks {
+	for index := range r.blocks[:r.blockMask+1] {
 		if block := r.blocks[index].Swap(nil); block != nil {
 			r.pool.release(block)
 		}
@@ -461,10 +464,10 @@ func (r *goDescriptorRing) push(entry goSentDescriptor) {
 
 func (r *goDescriptorRing) store(entry goSentDescriptor) bool {
 	tail := r.tail.Load()
-	if tail-r.head.Load() >= goDescriptorRingCapacity {
+	if tail-r.head.Load() >= r.capacity {
 		return false
 	}
-	slot := &r.blocks[tail/goDescriptorBlockCapacity%uint32(len(r.blocks))]
+	slot := &r.blocks[(tail/goDescriptorBlockCapacity)&r.blockMask]
 	block := slot.Load()
 	if tail%goDescriptorBlockCapacity == 0 && block != nil {
 		return false
@@ -479,7 +482,7 @@ func (r *goDescriptorRing) store(entry goSentDescriptor) bool {
 }
 
 func (r *goDescriptorRing) take(index uint32) goSentDescriptor {
-	slot := &r.blocks[index/goDescriptorBlockCapacity%uint32(len(r.blocks))]
+	slot := &r.blocks[(index/goDescriptorBlockCapacity)&r.blockMask]
 	block := slot.Load()
 	entry := block[index%goDescriptorBlockCapacity]
 	if (index+1)%goDescriptorBlockCapacity == 0 {

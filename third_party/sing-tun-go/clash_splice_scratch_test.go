@@ -68,7 +68,7 @@ func TestASplicedUploadLeavesNoPointerIntoItsSlabs(t *testing.T) {
 	local, remote := splicePeer(t)
 	e := spliceScratchEngine()
 	conn := &GoConn{engine: e, receiveCapacity: 1 << 20, sentEdge: 1 << 40}
-	conn.receiveChain = goSlabChain{maxSlots: goReceiveCapacityMax/goSlabSize + 1, pool: e.slabPool, holder: &conn.slabHolder}
+	conn.receiveChain = goSlabChain{maxSlots: uint32((1<<20)/goSlabSize + 1), pool: e.slabPool, holder: &conn.slabHolder}
 	conn.splice = &goSpliceStream{conn: conn, socket: goSocket{fd: local}}
 
 	data := bytes.Repeat([]byte("splice"), (goSlabSize+goSlabSize/2)/6)

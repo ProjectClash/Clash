@@ -2,6 +2,7 @@ package tun
 
 import (
 	"context"
+	"encoding/binary"
 	"io"
 	"net/netip"
 	"os"
@@ -30,6 +31,63 @@ type goUDPFrame struct {
 	length  int
 	payload []byte
 	meta    ForwardFrameMeta
+}
+
+func goUDPSegmentRun(frames []goUDPFrame, index int) (int, int) {
+	frame := &frames[index]
+	end := index + 1
+	payloadLength := len(frame.payload)
+	if payloadLength == 0 {
+		return end, payloadLength
+	}
+	for end < len(frames) {
+		next := &frames[end]
+		if next.length != frame.length || len(next.payload) == 0 || len(next.payload) > len(frame.payload) || frame.length+payloadLength+len(next.payload) > 65535 {
+			break
+		}
+		udpOffset := frame.length - header.UDPMinimumSize
+		if binary.BigEndian.Uint32(next.header[udpOffset:]) != binary.BigEndian.Uint32(frame.header[udpOffset:]) {
+			break
+		}
+		if frame.length == header.IPv4MinimumSize+header.UDPMinimumSize {
+			if [8]byte(next.header[12:20]) != [8]byte(frame.header[12:20]) {
+				break
+			}
+		} else if [32]byte(next.header[8:40]) != [32]byte(frame.header[8:40]) {
+			break
+		}
+		payloadLength += len(next.payload)
+		end++
+		if len(next.payload) < len(frame.payload) {
+			break
+		}
+	}
+	return end, payloadLength
+}
+
+func (f *goUDPFrame) coalesce(payloadLength int) ForwardFrameMeta {
+	udpLength := uint16(header.UDPMinimumSize + payloadLength)
+	var sourceAddress, destinationAddress []byte
+	if f.length == header.IPv4MinimumSize+header.UDPMinimumSize {
+		ipHeader := header.IPv4(f.header[:header.IPv4MinimumSize])
+		ipHeader.SetTotalLength(uint16(f.length + payloadLength))
+		ipHeader.SetChecksum(0)
+		ipHeader.SetChecksum(^ipHeader.CalculateChecksum())
+		sourceAddress = ipHeader.SourceAddressSlice()
+		destinationAddress = ipHeader.DestinationAddressSlice()
+	} else {
+		ipHeader := header.IPv6(f.header[:header.IPv6MinimumSize])
+		ipHeader.SetPayloadLength(udpLength)
+		sourceAddress = ipHeader.SourceAddressSlice()
+		destinationAddress = ipHeader.DestinationAddressSlice()
+	}
+	udpHeader := header.UDP(f.header[f.length-header.UDPMinimumSize : f.length])
+	udpHeader.SetLength(udpLength)
+	udpHeader.SetChecksum(header.PseudoHeaderChecksum(header.UDPProtocolNumber, sourceAddress, destinationAddress, udpLength))
+	meta := f.meta
+	meta.gsoType = goUDPGSOType
+	meta.gsoSize = uint16(len(f.payload))
+	return meta
 }
 
 var goUDPFramePool = sync.Pool{
@@ -71,10 +129,12 @@ func (e *goEngine) processUDPSegments(frame *goFrame) {
 		buffer.Reserve(options.RearHeadroom)
 		e.gsoSegments[index] = buffer.FreeBytes()
 	}
+	segments := e.gsoSegments[:count]
 	count, err := GSOSplit(packet, GSOOptions{
 		GSOType: GSOUDPL4, HdrLen: uint16(headerLength), GSOSize: meta.gsoSize,
 		CsumStart: meta.checksumStart, CsumOffset: meta.checksumOffset, NeedsCsum: meta.needsChecksum,
-	}, e.gsoSegments[:count], e.gsoSizes[:count], 0)
+	}, 0, segments, e.gsoSizes[:count], 0)
+	clear(segments)
 	if err != nil {
 		e.stack.logger.Trace(E.Cause(err, "go: split UDP segments"))
 		return
@@ -83,9 +143,10 @@ func (e *goEngine) processUDPSegments(frame *goFrame) {
 		buffer := e.gsoSlots.slot(index)
 		buffer.Truncate(e.gsoSizes[index])
 		options.PostReturn(buffer)
-		e.gsoFrame = goFrame{buffer: buffer}
+		e.gsoFrame = goFrame{buffer: buffer, meta: ForwardFrameMeta{user: meta.user, dataValid: meta.needsChecksum || meta.dataValid}}
 		e.processFrame(&e.gsoFrame)
 	}
+	e.gsoFrame = goFrame{}
 	e.flushPacketUploads()
 }
 
@@ -98,7 +159,7 @@ func (e *goEngine) demuxUDP(packetBuffer *buf.Buffer, meta ForwardFrameMeta, par
 		meta.completeChecksum(packet)
 		reply, ok := buildReject(parsed, 0)
 		if ok {
-			err := e.platformIO.writeFrame(e.singleFrame(reply), ForwardFrameMeta{})
+			err := e.platformIO.writePacket(reply, ForwardFrameMeta{})
 			if err != nil {
 				e.stack.logger.Trace(E.Cause(err, "go: write port unreachable"))
 			}
@@ -110,7 +171,7 @@ func (e *goEngine) demuxUDP(packetBuffer *buf.Buffer, meta ForwardFrameMeta, par
 		meta.completeChecksum(packet)
 		reply, ok := BuildICMPError(packet, ICMPErrorNoRoute, netip.Addr{}, 0, 0)
 		if ok {
-			err := e.platformIO.writeFrame(e.singleFrame(reply), ForwardFrameMeta{})
+			err := e.platformIO.writePacket(reply, ForwardFrameMeta{})
 			if err != nil {
 				e.stack.logger.Trace(E.Cause(err, "go: write unreachable"))
 			}
@@ -126,6 +187,7 @@ func (e *goEngine) demuxUDP(packetBuffer *buf.Buffer, meta ForwardFrameMeta, par
 	source := M.SocksaddrFromNetIP(parsed.source)
 	destination := M.SocksaddrFromNetIP(parsed.destination)
 	key := e.udpNat.sessionKey(source, destination)
+	key.user = parsed.user
 	userData := &e.udpUserData
 	*userData = goUDPUserData{
 		engine:    e,
@@ -138,9 +200,11 @@ func (e *goEngine) demuxUDP(packetBuffer *buf.Buffer, meta ForwardFrameMeta, par
 		e.attachUDPSession(conn, userData.created, &parsed.verdict)
 		userData.created = nil
 	})
+	owner := userData.owner
+	*userData = goUDPUserData{}
 	if !ok {
-		if userData.owner != nil {
-			userData.owner.inject(packet, meta)
+		if owner != nil {
+			owner.inject(packet, meta)
 		}
 		return
 	}
@@ -150,10 +214,13 @@ func (e *goEngine) demuxUDP(packetBuffer *buf.Buffer, meta ForwardFrameMeta, par
 			return
 		}
 		if writer.splice != nil {
-			if len(e.packetFlows) < goReadBatch {
+			if len(e.packetFlows) < e.stack.profile.readBatch {
 				e.packetFlows[parsed.flowKey()] = writer
 			}
 			e.packetSpliceInput(writer, packetBuffer, parsed)
+			return
+		}
+		if !writer.inspect(payload, false) {
 			return
 		}
 		trackerPointer := writer.tracker.Load()
@@ -170,6 +237,10 @@ func (e *goEngine) demuxUDP(packetBuffer *buf.Buffer, meta ForwardFrameMeta, par
 }
 
 func (e *goEngine) packetSpliceInput(writer *GoPacketConn, packetBuffer *buf.Buffer, parsed *forwardPacket) {
+	payload := header.UDP(parsed.transport).Payload()
+	if !writer.inspect(payload, false) {
+		return
+	}
 	trackerPointer := writer.tracker.Load()
 	if trackerPointer != nil {
 		(*trackerPointer).CountForward(packetBuffer.Len())
@@ -178,9 +249,8 @@ func (e *goEngine) packetSpliceInput(writer *GoPacketConn, packetBuffer *buf.Buf
 	if parsed.ipVersion == 4 {
 		headerLength = int(header.IPv4(parsed.network).HeaderLength())
 	}
-	payloadLength := len(header.UDP(parsed.transport).Payload())
 	packetBuffer.Advance(headerLength + header.UDPMinimumSize)
-	packetBuffer.Truncate(payloadLength)
+	packetBuffer.Truncate(len(payload))
 	e.packetSpliceUpload(writer, packetBuffer, M.SocksaddrFromNetIP(parsed.destination))
 }
 
@@ -192,10 +262,11 @@ func (e *goEngine) attachUDPSession(conn *UDPNatConn, writer *GoPacketConn, verd
 	if verdict.NewTracker != nil {
 		tracker := verdict.NewTracker()
 		if tracker != nil {
-			writer.tracker.Store(&tracker)
 			tracker.AttachFlow(writer)
+			writer.tracker.Store(&tracker)
 		}
 	}
+	writer.inspection.attach(verdict)
 }
 
 func (s *Go) prepareUDPConnection(source M.Socksaddr, destination M.Socksaddr, userData any) (bool, context.Context, N.PacketWriter, N.CloseHandlerFunc) {
@@ -213,12 +284,11 @@ func (s *Go) prepareUDPConnection(source M.Socksaddr, destination M.Socksaddr, u
 		}
 	}
 	writer := &GoPacketConn{
-		engine:          data.engine,
-		key:             data.key,
-		platformIO:      data.engine.platformIO,
-		checksumOffload: data.engine.platformIO.transmitChecksumOffload(),
-		snapshot:        slices.Clone(data.packet),
-		snapshotMeta:    data.meta,
+		engine:       data.engine,
+		key:          data.key,
+		platformIO:   data.engine.platformIO,
+		snapshot:     slices.Clone(data.packet),
+		snapshotMeta: data.meta,
 	}
 	writer.spliceMessage = goMessage{kind: goMessagePacketSplice, packet: writer}
 	writer.closeMessage = goMessage{kind: goMessagePacketClose, packet: writer}
@@ -227,7 +297,28 @@ func (s *Go) prepareUDPConnection(source M.Socksaddr, destination M.Socksaddr, u
 	if directory.udpFlows != nil {
 		directory.udpFlows[data.key] = writer
 	}
-	return true, s.ctx, writer, writer.handleSessionClose
+	return true, s.connectionContext(data.key.user), writer, writer.handleSessionClose
+}
+
+func (s *Go) OpenUDPSession(source netip.AddrPort) error {
+	source = netip.AddrPortFrom(source.Addr().Unmap(), source.Port())
+	if !source.IsValid() {
+		return errGoInvalidAddress
+	}
+	engine, err := s.selectEngine(source)
+	if err != nil {
+		return err
+	}
+	if engine.udpNat == nil {
+		return os.ErrInvalid
+	}
+	sourceAddr := M.SocksaddrFromNetIP(source)
+	key := engine.udpNat.sessionKey(sourceAddr, M.Socksaddr{})
+	userData := &goUDPUserData{engine: engine, key: key, ipVersion: goIPVersion(source.Addr())}
+	engine.udpNat.getOrCreate(key, sourceAddr, M.Socksaddr{}, userData, func(conn *UDPNatConn) {
+		engine.attachUDPSession(conn, userData.created, &FlowVerdict{})
+	})
+	return nil
 }
 
 type goPacketCloseError struct {
@@ -246,11 +337,11 @@ type GoPacketConn struct {
 	closeMessage     goMessage
 	ipVersion        uint8
 	templateLength   int
-	checksumOffload  bool
 	template         [header.IPv6MinimumSize + header.UDPMinimumSize]byte
 	conn             atomic.Pointer[UDPNatConn]
 	tracker          atomic.Pointer[FlowTracker]
 	trackerClosed    atomic.Bool
+	inspection       goInspection
 	snapshotAccess   sync.Mutex
 	snapshot         []byte
 	snapshotMeta     ForwardFrameMeta
@@ -302,6 +393,9 @@ func (w *GoPacketConn) preparePacketHeader(packet []byte, payload []byte, destin
 	if w.ipVersion == 6 && destination.IsIPv4() {
 		destination = M.SocksaddrFrom(netip.AddrFrom16(destination.Addr.As16()), destination.Port)
 	}
+	if !w.inspect(payload, true) {
+		return ForwardFrameMeta{}, errGoFrameDropped
+	}
 	var meta ForwardFrameMeta
 	copy(packet, w.template[:w.templateLength])
 	udpLength := uint16(header.UDPMinimumSize + len(payload))
@@ -309,6 +403,7 @@ func (w *GoPacketConn) preparePacketHeader(packet []byte, payload []byte, destin
 	if w.ipVersion == 4 {
 		ipHdr := header.IPv4(packet[:header.IPv4MinimumSize])
 		ipHdr.SetTotalLength(uint16(w.templateLength + len(payload)))
+		ipHdr.SetID(uint16(w.engine.stack.fragmentIdentification.Add(1)))
 		ipHdr.SetSourceAddr(destination.Addr)
 		ipHdr.SetChecksum(^ipHdr.CalculateChecksum())
 		sourceAddress = ipHdr.SourceAddressSlice()
@@ -388,7 +483,7 @@ func (w *GoPacketConn) WritePacketBatch(buffers []*buf.Buffer, destinations []M.
 			continue
 		}
 		frame := &frames[count]
-		meta, err := w.preparePacketHeader(frame.header[:], buffer.Bytes(), destinations[index], w.checksumOffload)
+		meta, err := w.preparePacketHeader(frame.header[:], buffer.Bytes(), destinations[index], w.platformIO.transmitChecksumOffload())
 		if err == errGoFrameDropped {
 			continue
 		} else if err != nil {
@@ -417,7 +512,7 @@ func (w *GoPacketConn) transmit(buffer *buf.Buffer, destination M.Socksaddr) err
 	payload := buffer.Bytes()
 	mtu := w.platformIO.mtu()
 	fragmented := w.templateLength+len(payload) > mtu
-	meta, err := w.preparePacketHeader(buffer.ExtendHeader(w.templateLength), payload, destination, w.checksumOffload && !fragmented)
+	meta, err := w.preparePacketHeader(buffer.ExtendHeader(w.templateLength), payload, destination, !fragmented && w.platformIO.transmitChecksumOffload())
 	if err != nil {
 		if w.ipVersion == 4 && destination.IsIPv6() {
 			return E.New("send IPv6 packet to IPv4 connection")
@@ -447,9 +542,9 @@ func goFragmentPacket(identification *atomic.Uint32, packet []byte, mtu int) ([]
 	if header.IPVersion(packet) == header.IPv4Version {
 		ipHdr := header.IPv4(packet)
 		ipHdr.SetID(uint16(identification.Add(1)))
-		return fragmentIPv4Packet(ipHdr, uint32(mtu))
+		return fragmentIPv4Packet(ipHdr, uint32(mtu), 0)
 	}
-	return fragmentIPv6Packet(header.IPv6(packet), uint32(mtu), identification.Add(1))
+	return fragmentIPv6Packet(header.IPv6(packet), uint32(mtu), identification.Add(1), 0)
 }
 
 func (w *GoPacketConn) HandshakeSuccess() error {
@@ -501,6 +596,14 @@ func (w *GoPacketConn) CloseFlow() {
 	if conn != nil {
 		conn.Close()
 	}
+}
+
+func (w *GoPacketConn) inspect(payload []byte, reverse bool) bool {
+	if w.inspection.inspect(payload, reverse) {
+		return true
+	}
+	w.CloseFlow()
+	return false
 }
 
 func (w *GoPacketConn) handleSessionClose(err error) {

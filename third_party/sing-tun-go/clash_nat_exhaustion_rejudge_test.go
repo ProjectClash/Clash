@@ -111,7 +111,7 @@ func exhaustionDatagram(source netip.AddrPort, destination netip.AddrPort) []byt
 func TestAFlowRejectedForWantOfSelectorsIsJudgedAgainOnItsNextPacket(t *testing.T) {
 	port := &exhaustionPort{}
 	writeback := &exhaustionWriteback{}
-	dispatcher := NewForwardDispatcher(exhaustionHandler{port: port}, writeback, logger.NOP(), UDPNatOptions{Timeout: time.Minute}, 0)
+	dispatcher := NewForwardDispatcher(exhaustionHandler{port: port}, writeback, logger.NOP(), 1500, UDPNatOptions{Timeout: time.Minute}, 0)
 	t.Cleanup(dispatcher.Close)
 	resumed := make(chan struct{}, 8)
 	stage := dispatcher.NewStage(writeback, func() { resumed <- struct{}{} })

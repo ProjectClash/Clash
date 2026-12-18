@@ -12,3 +12,17 @@ func (s *groupSelection) Load() string {
 }
 
 func (s *groupSelection) Store(name string) { s.name.Store(&name) }
+
+func (s *groupSelection) read() (string, *string) {
+	stored := s.name.Load()
+	if stored == nil {
+		return "", nil
+	}
+	return *stored, stored
+}
+
+func (s *groupSelection) clearIf(stored *string) {
+	if stored != nil {
+		s.name.CompareAndSwap(stored, nil)
+	}
+}

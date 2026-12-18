@@ -1,12 +1,11 @@
 package tun
 
 import (
-	"sync/atomic"
 	"time"
 
+	"github.com/sagernet/sing-tun/gtcpip/header"
 	"github.com/sagernet/sing/common/buf"
 	E "github.com/sagernet/sing/common/exceptions"
-	"github.com/sagernet/sing/common/logger"
 	N "github.com/sagernet/sing/common/network"
 )
 
@@ -14,7 +13,6 @@ const (
 	goTransmitBackoffMin    = 250 * time.Microsecond
 	goTransmitBackoffMax    = time.Millisecond
 	goTransmitBackoffBudget = 3 * time.Millisecond
-	goDropReportInterval    = time.Second
 )
 
 var errGoFrameDropped = E.New("go: frame dropped")
@@ -81,28 +79,40 @@ func (w *goWriteback) WriteReturnPackets(packets [][]byte) error {
 	return writeErr
 }
 
+func goFrameMeta(options GSOOptions) ForwardFrameMeta {
+	meta := ForwardFrameMeta{
+		needsChecksum:  options.NeedsCsum,
+		checksumStart:  options.CsumStart,
+		checksumOffset: options.CsumOffset,
+	}
+	switch options.GSOType {
+	case GSOTCPv4:
+		meta.gsoType = goGSOTypeIPv4
+	case GSOTCPv6:
+		meta.gsoType = goGSOTypeIPv6
+	case GSOUDPL4:
+		meta.gsoType = goUDPGSOType
+	default:
+		return meta
+	}
+	meta.gsoSize = options.GSOSize
+	return meta
+}
+
+func (m *ForwardFrameMeta) segmentHeaderLength(headers []byte) uint16 {
+	switch m.gsoType {
+	case goGSONone:
+		return 0
+	case goUDPGSOType:
+		return m.checksumStart + header.UDPMinimumSize
+	default:
+		return m.checksumStart + uint16(header.TCP(headers[m.checksumStart:]).DataOffset())
+	}
+}
+
 func goIgnoreDropped(err error) error {
 	if err == errGoFrameDropped {
 		return nil
 	}
 	return err
-}
-
-type goDropCounter struct {
-	total      atomic.Uint64
-	reported   atomic.Uint64
-	reportedAt atomic.Int64
-}
-
-func (c *goDropCounter) record(stackLogger logger.Logger, kind string) {
-	total := c.total.Add(1)
-	now := time.Now().UnixNano()
-	previous := c.reportedAt.Load()
-	if now-previous < int64(goDropReportInterval) {
-		return
-	}
-	if !c.reportedAt.CompareAndSwap(previous, now) {
-		return
-	}
-	stackLogger.Warn("go: dropped ", total-c.reported.Swap(total), " ", kind, ", ", total, " since start")
 }

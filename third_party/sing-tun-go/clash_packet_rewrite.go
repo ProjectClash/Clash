@@ -27,9 +27,10 @@ func (e *goEngine) clashRewritePacket(frame *goFrame) bool {
 		out, meta = packet, frame.meta
 	}
 	if out != nil {
-		err := e.platformIO.writeData(e.singleFrame(out), meta, nil, 0)
+		single := [1][]byte{out}
+		err := e.platformIO.writeData(single[:], meta, nil, 0)
 		if err == errGoTransmitBlocked {
-			e.droppedHairpinFrames.record(e.stack.logger, "rewritten frames")
+			e.droppedHairpinFrames.record(e.stack.logger, "go: ", "rewritten frames")
 		} else if err != nil {
 			e.stack.logger.Trace(E.Cause(err, "go: write rewritten frame"))
 		}

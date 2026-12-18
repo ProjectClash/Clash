@@ -18,25 +18,74 @@ import (
 const defaultURLTestURL = "https://www.gstatic.com/generate_204"
 
 func SelectProxy(group, name string) error {
-	proxy, ok := tunnel.Proxies()[group]
-	if !ok {
-		return bridgeSafeError(fmt.Errorf("clash: proxy group %q not found", group))
+	if err := selectProxyIn(nil, "", group, name); err != nil {
+		return bridgeSafeError(err)
 	}
-	selector, ok := proxy.Adapter().(outboundgroup.SelectAble)
-	if !ok {
-		return bridgeSafeError(fmt.Errorf("clash: %q is not a selectable group", group))
+	return nil
+}
+
+func selectProxyIn(scope *string, profileID, group, name string) error {
+	var selector outboundgroup.SelectAble
+	check, err := groupCheck(scope, group, func(proxy C.Proxy) error {
+		found, ok := proxy.Adapter().(outboundgroup.SelectAble)
+		if !ok {
+			return fmt.Errorf("clash: %q is not a selectable group", group)
+		}
+		selector = found
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	err = cachefile.SelectIn(scope, group, name, check, func() (func(context.Context), error) {
+		return outboundgroup.SetDeferringMeasurement(selector, name)
+	})
+	var refused groupRefusal
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, cachefile.ErrScopeChanged):
+		return profileChanged(profileID)
+	case errors.Is(err, cachefile.ErrGroupReplaced):
+		return fmt.Errorf("clash: %q changed with the configuration before %q was picked; pick again", group, name)
+	case errors.As(err, &refused):
+		return refused.err
+	default:
+		return fmt.Errorf("clash: select %q in %q: %w", name, group, err)
+	}
+}
+
+type groupRefusal struct{ err error }
+
+func (r groupRefusal) Error() string { return r.err.Error() }
+
+func groupCheck(scope *string, group string, accept func(C.Proxy) error) (func() error, error) {
+	lookup := func() (C.Proxy, error) {
+		proxy, ok := tunnel.Proxies()[group]
+		if !ok {
+			return nil, fmt.Errorf("clash: proxy group %q not found", group)
+		}
+		if err := accept(proxy); err != nil {
+			return nil, err
+		}
+		return proxy, nil
+	}
+	if scope != nil {
+		return func() error {
+			if _, err := lookup(); err != nil {
+				return groupRefusal{err}
+			}
+			return nil
+		}, nil
+	}
+	proxy, err := lookup()
+	if err != nil {
+		return nil, err
 	}
 	if hook := selectionTestHookBeforePick; hook != nil {
 		hook()
 	}
-	err := cachefile.Cache().Select(group, name, groupStillRuns(group, proxy), func() error { return selector.Set(name) })
-	if errors.Is(err, cachefile.ErrGroupReplaced) {
-		return bridgeSafeError(fmt.Errorf("clash: %q changed with the configuration before %q was picked; pick again", group, name))
-	}
-	if err != nil {
-		return bridgeSafeError(fmt.Errorf("clash: select %q in %q: %w", name, group, err))
-	}
-	return nil
+	return cachefile.GroupLive(groupStillRuns(group, proxy)), nil
 }
 
 func groupStillRuns(group string, proxy C.Proxy) func() bool {
@@ -49,22 +98,45 @@ func groupStillRuns(group string, proxy C.Proxy) func() bool {
 var selectionTestHookBeforePick func()
 
 func UnfixProxy(group string) error {
-	proxy, ok := tunnel.Proxies()[group]
-	if !ok {
-		return bridgeSafeError(fmt.Errorf("clash: proxy group %q not found", group))
-	}
-	selector, ok := proxy.Adapter().(outboundgroup.SelectAble)
-	if !ok {
-		return bridgeSafeError(fmt.Errorf("clash: %q is not a selectable group", group))
-	}
-	if _, manual := proxy.Adapter().(*outboundgroup.Selector); manual {
-		return bridgeSafeError(fmt.Errorf("clash: %q is a selector; only automatic groups unfix", group))
-	}
-	err := cachefile.Cache().Select(group, "", groupStillRuns(group, proxy), func() error { selector.ForceSet(""); return nil })
-	if errors.Is(err, cachefile.ErrGroupReplaced) {
-		return bridgeSafeError(fmt.Errorf("clash: %q changed with the configuration before it was unfixed; try again", group))
+	if err := unfixProxyIn(nil, "", group); err != nil {
+		return bridgeSafeError(err)
 	}
 	return nil
+}
+
+func unfixProxyIn(scope *string, profileID, group string) error {
+	var selector outboundgroup.SelectAble
+	check, err := groupCheck(scope, group, func(proxy C.Proxy) error {
+		found, ok := proxy.Adapter().(outboundgroup.SelectAble)
+		if !ok {
+			return fmt.Errorf("clash: %q is not a selectable group", group)
+		}
+		if _, manual := proxy.Adapter().(*outboundgroup.Selector); manual {
+			return fmt.Errorf("clash: %q is a selector; only automatic groups unfix", group)
+		}
+		selector = found
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	err = cachefile.SelectIn(scope, group, "", check, func() (func(context.Context), error) {
+		selector.ForceSet("")
+		return nil, nil
+	})
+	var refused groupRefusal
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, cachefile.ErrScopeChanged):
+		return profileChanged(profileID)
+	case errors.Is(err, cachefile.ErrGroupReplaced):
+		return fmt.Errorf("clash: %q changed with the configuration before it was unfixed; try again", group)
+	case errors.As(err, &refused):
+		return refused.err
+	default:
+		return err
+	}
 }
 
 var urlTestExpectedStatus = mustStatusRanges("200-299")

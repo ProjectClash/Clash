@@ -1,7 +1,6 @@
 package tun
 
 import (
-	"errors"
 	"syscall"
 	"time"
 
@@ -9,18 +8,11 @@ import (
 )
 
 func IsRecoverableReadError(err error) bool {
-	return errors.Is(err, ErrTooManySegments) || E.IsMulti(err, syscall.EAGAIN, syscall.EINTR, syscall.ENOMEM, syscall.ENOBUFS)
+	return E.IsMulti(err, syscall.EAGAIN, syscall.EINTR, syscall.ENOMEM, syscall.ENOBUFS)
 }
 
 type ReadRetry struct {
 	delay time.Duration
-}
-
-func (r *ReadRetry) Wait(err error) {
-	if errors.Is(err, ErrTooManySegments) {
-		return
-	}
-	time.Sleep(r.NextDelay())
 }
 
 func (r *ReadRetry) NextDelay() time.Duration {
@@ -30,6 +22,10 @@ func (r *ReadRetry) NextDelay() time.Duration {
 		r.delay = min(2*r.delay, time.Second)
 	}
 	return r.delay
+}
+
+func (r *ReadRetry) Wait() {
+	time.Sleep(r.NextDelay())
 }
 
 func (r *ReadRetry) Reset() {

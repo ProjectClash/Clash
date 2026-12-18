@@ -31,7 +31,7 @@ require (
 	github.com/sagernet/gomobile v0.1.13
 	github.com/sagernet/sing v0.9.5-0.20260917142815-f37989cadbf0
 	github.com/sagernet/sing-snell v0.0.0-20260904135315-bc5a12ac736f
-	github.com/sagernet/sing-tun v0.9.7-0.20261023115453-611d83b7a57b
+	github.com/sagernet/sing-tun v0.9.7-0.20261214042514-587e0212a6ed
 	github.com/samber/lo v1.53.0
 	github.com/sirupsen/logrus v1.9.4
 	github.com/yosida95/uritemplate/v3 v3.0.2

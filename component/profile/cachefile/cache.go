@@ -1,6 +1,7 @@
 package cachefile
 
 import (
+	"context"
 	syncatomic "sync/atomic"
 
 	"errors"
@@ -67,21 +68,14 @@ var ErrGroupReplaced = errors.New("the group was replaced by a change of configu
 func PublishSelections(scope string, publish func()) {
 	selectionPublication.Lock()
 	defer selectionPublication.Unlock()
+	endPublicationLocked()
 	SetSelectedScope(scope)
 	publish()
+	startPublicationLocked()
 }
 
 func (c *CacheFile) Select(group, selected string, live func() bool, change func() error) error {
-	selectionPublication.Lock()
-	defer selectionPublication.Unlock()
-	if !live() {
-		return ErrGroupReplaced
-	}
-	if err := change(); err != nil {
-		return err
-	}
-	c.SetSelected(group, selected)
-	return nil
+	return selectIn(c, nil, group, selected, GroupLive(live), func() (func(context.Context), error) { return nil, change() })
 }
 
 func selectedBucket(t *bbolt.Tx, scope *string, create bool) (*bbolt.Bucket, error) {

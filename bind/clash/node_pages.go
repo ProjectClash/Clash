@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ProjectClash/Clash/adapter"
+	"github.com/ProjectClash/Clash/adapter/outbound"
 	"github.com/ProjectClash/Clash/adapter/outboundgroup"
 	adapterprovider "github.com/ProjectClash/Clash/adapter/provider"
 	C "github.com/ProjectClash/Clash/constant"
@@ -153,8 +154,18 @@ func placeholderType(member C.Proxy) string {
 	if adapter.IsLibraryNode(member) {
 		return ""
 	}
-	if declared, ok := member.Adapter().(interface{ ClashDeclaredType() C.AdapterType }); ok {
-		return strings.ToLower(declared.ClashDeclaredType().String())
+	if declared, ok := outbound.DeclaredType(member.Adapter()); ok {
+		return strings.ToLower(declared.String())
+	}
+	return ""
+}
+
+func loginURL(member C.Proxy) string {
+	if adapter.IsLibraryNode(member) {
+		return ""
+	}
+	if waiting, ok := member.Adapter().(interface{ ClashLoginURL() string }); ok {
+		return waiting.ClashLoginURL()
 	}
 	return ""
 }
@@ -450,6 +461,10 @@ func (v nodeView) appendMember(b []byte, member C.Proxy) []byte {
 	if placeholder := placeholderType(member); placeholder != "" {
 		b = append(b, `,"placeholderType":`...)
 		b = appendJSONString(b, placeholder)
+	}
+	if link := loginURL(member); link != "" {
+		b = append(b, `,"loginURL":`...)
+		b = appendJSONString(b, link)
 	}
 	b = append(b, `,"inline":`...)
 	b = strconv.AppendBool(b, v.ownNode(member))

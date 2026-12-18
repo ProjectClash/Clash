@@ -1,15 +1,13 @@
 package tun
 
 import (
+	"encoding/binary"
 	"net"
 	"net/netip"
 	"os"
-	"slices"
 	"sync"
 	"time"
 
-	"github.com/sagernet/sing-tun/dnsinfo"
-	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -24,7 +22,6 @@ type networkUpdateMonitor struct {
 	access          sync.Mutex
 	callbacks       list.List[NetworkUpdateCallback]
 	routeSocketFile *os.File
-	dnsWatcher      *dnsinfo.Watcher
 	closeOnce       sync.Once
 	done            chan struct{}
 	logger          logger.Logger
@@ -38,11 +35,6 @@ func NewNetworkUpdateMonitor(logger logger.Logger) (NetworkUpdateMonitor, error)
 }
 
 func (m *networkUpdateMonitor) Start() error {
-	dnsWatcher, err := dnsinfo.NewWatcher(m.emit, m.logger)
-	if err != nil {
-		return E.Cause(err, "watch DNS configuration")
-	}
-	m.dnsWatcher = dnsWatcher
 	go m.loopUpdate()
 	return nil
 }
@@ -96,24 +88,34 @@ func (m *networkUpdateMonitor) loopUpdate1(routeSocketFile *os.File) {
 		return
 	}
 	buffer.Truncate(n)
-	messages, err := route.ParseRIB(route.RIBTypeRoute, buffer.Bytes())
+	data := buffer.Bytes()
+	messages, err := route.ParseRIB(route.RIBTypeRoute, data)
 	if err != nil {
 		return
 	}
 	for _, message := range messages {
-		if _, isRouteMessage := message.(*route.RouteMessage); isRouteMessage {
+		switch message.(type) {
+		case *route.RouteMessage, *route.InterfaceMessage, *route.InterfaceAddrMessage:
 			m.emit()
 			return
 		}
+	}
+	for len(data) >= 4 {
+		length := int(binary.NativeEndian.Uint16(data[:2]))
+		if length == 0 || len(data) < length {
+			break
+		}
+		if data[2] == unix.RTM_VERSION && (data[3] == unix.RTM_IFINFO || data[3] == unix.RTM_IFINFO2) {
+			m.emit()
+			return
+		}
+		data = data[length:]
 	}
 }
 
 func (m *networkUpdateMonitor) Close() error {
 	m.closeOnce.Do(func() {
 		close(m.done)
-		if m.dnsWatcher != nil {
-			m.dnsWatcher.Close()
-		}
 	})
 	return nil
 }
@@ -178,15 +180,8 @@ func (m *defaultInterfaceMonitor) checkUpdate() error {
 	if err != nil {
 		return E.Cause(err, "find updated interface: ", defaultInterface.Name)
 	}
-	var dnsServers []netip.Addr
-	dnsConfiguration := dnsinfo.Copy()
-	if dnsConfiguration != nil {
-		dnsServers = common.Map(dnsConfiguration.Select(newInterface.Index).Servers, netip.AddrPort.Addr)
-	}
 	oldInterface := m.defaultInterface.Swap(newInterface)
-	oldDNSServers := m.defaultDNSServers
-	m.defaultDNSServers = dnsServers
-	if !defaultInterfaceChanged(oldInterface, newInterface) && slices.Equal(oldDNSServers, dnsServers) {
+	if !InterfaceChanged(oldInterface, newInterface) {
 		return nil
 	}
 	m.emit(newInterface, 0)

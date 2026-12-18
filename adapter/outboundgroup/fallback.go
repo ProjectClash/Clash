@@ -3,12 +3,9 @@ package outboundgroup
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"time"
 
 	"github.com/ProjectClash/Clash/common/callback"
 	N "github.com/ProjectClash/Clash/common/net"
-	"github.com/ProjectClash/Clash/common/utils"
 	C "github.com/ProjectClash/Clash/constant"
 	P "github.com/ProjectClash/Clash/constant/provider"
 )
@@ -105,7 +102,7 @@ func (f *Fallback) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
 
 func (f *Fallback) findAliveProxy(touch bool) C.Proxy {
 	proxies := f.Members(touch)
-	selected := f.selected.Load()
+	selected, stored := f.selected.read()
 	for i := 0; i < proxies.Len(); i++ {
 		proxy := proxies.At(i)
 		if len(selected) == 0 {
@@ -117,7 +114,7 @@ func (f *Fallback) findAliveProxy(touch bool) C.Proxy {
 				if proxy.AliveForTestUrl(f.testUrl) {
 					return proxy
 				} else {
-					f.selected.Store("")
+					f.selected.clearIf(stored)
 					selected = ""
 				}
 			}
@@ -136,21 +133,11 @@ func (f *Fallback) findAliveProxy(touch bool) C.Proxy {
 }
 
 func (f *Fallback) Set(name string) error {
-	p, _, _ := f.memberNamed(false, name)
-
-	if p == nil {
-		return errors.New("proxy not exist")
+	measure, err := f.setDeferringMeasurement(name)
+	if measure != nil {
+		measure(context.Background())
 	}
-
-	f.selected.Store(name)
-	if !p.AliveForTestUrl(f.testUrl) {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(5000))
-		defer cancel()
-		expectedStatus, _ := utils.NewUnsignedRanges[uint16](f.expectedStatus)
-		_, _ = p.URLTest(ctx, f.testUrl, expectedStatus)
-	}
-
-	return nil
+	return err
 }
 
 func (f *Fallback) ForceSet(name string) {

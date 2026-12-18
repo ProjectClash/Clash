@@ -430,6 +430,7 @@ func (s *BoxService) reload(configContent string) error {
 				class := CoreOutcomeConfig
 				if applying.Load() {
 					class = CoreOutcomeUnknown
+					cachefile.EndSelections()
 				}
 				log.Errorln("[Apple] the reload panicked and the tunnel did not come up: %v", r)
 				done <- classify(class, fmt.Errorf("clash: reload panicked: %v", r))
@@ -658,6 +659,7 @@ func (s *BoxService) closeInterfaceMonitor() {
 }
 
 func shutdownCore() {
+	cachefile.EndSelections()
 	inner.CloseTCPConnections()
 	CloseAllConnections()
 

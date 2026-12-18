@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -156,6 +158,46 @@ func TestAProtocolRuleReadsTheFlowOnceAndOnlyOnItsNetwork(t *testing.T) {
 	}
 }
 
+func TestTheSTUNBlockLineRefusesSTUNAndPassesOtherUDP(t *testing.T) {
+	withDoorTestTunnel(t, "DIRECT")
+	line := strings.Split("PROTOCOL,STUN,REJECT", ",")
+	block, err := R.ParseRule(line[0], line[1], line[2], nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	match, err := R.ParseRule("MATCH", "", "DIRECT", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	UpdateRules([]C.Rule{block, match}, nil, nil)
+	for name, tc := range map[string]struct {
+		network C.NetWork
+		first   []byte
+		port    uint16
+		want    string
+	}{
+		"STUN binding request":      {C.UDP, stunBindingRequest(8), 3478, "REJECT"},
+		"STUN on a port of its own": {C.UDP, stunBindingRequest(0), 19302, "REJECT"},
+		"QUIC initial":              {C.UDP, quicInitial(1, 0), 443, "DIRECT"},
+		"plain datagram":            {C.UDP, []byte("an ordinary datagram, not STUN"), 3478, "DIRECT"},
+		"STUN length off":           {C.UDP, append(stunBindingRequest(8), 0, 0, 0, 0), 3478, "DIRECT"},
+		"TCP to a STUN port":        {C.TCP, nil, 3478, "DIRECT"},
+	} {
+		first := tc.first
+		probe := func() string {
+			if tc.network == C.UDP {
+				return classifyDatagram(first)
+			}
+			return ""
+		}
+		metadata := &C.Metadata{NetWork: tc.network, Type: C.TUN, DstIP: testAddr("192.0.2.9"), DstPort: tc.port}
+		proxy, _, err := resolveMetadataContext(withProtocolProbe(context.Background(), probe), metadata)
+		if err != nil || proxy == nil || proxy.Name() != tc.want {
+			t.Errorf("%s: matched %v (%v), want %s", name, proxy, err, tc.want)
+		}
+	}
+}
+
 func TestAProtocolRuleWithNothingToReadMatchesByNetworkOnly(t *testing.T) {
 	withDoorTestTunnel(t, "DIRECT")
 	UpdateProxiesAndRules(waitTestProxies("tls", "tcp"), nil, protocolRules(t, [2]string{"HTTPS", "tls"}, [2]string{"TCP", "tcp"}), nil, nil)
@@ -251,5 +293,45 @@ func TestAMatchAllocatesNothingForProtocolUntilAReadingRuleIsParsed(t *testing.T
 	with := allocs()
 	if without >= with {
 		t.Fatalf("a match makes %v allocations with no reading rule and %v with one, want fewer without", without, with)
+	}
+}
+
+func TestTheSTUNBlockLineInTheEveryModeRulesRefusesSTUNInEveryMode(t *testing.T) {
+	block := routingTestRule(t, "PROTOCOL", "STUN", "REJECT")
+	rules := []C.Rule{block, routingTestRule(t, "MATCH", "", "udp")}
+	resolve := func(first []byte) string {
+		probe := func() string { return classifyDatagram(first) }
+		metadata := &C.Metadata{NetWork: C.UDP, Type: C.TUN, DstIP: testAddr("192.0.2.9"), DstPort: 3478}
+		proxy, _, err := resolveMetadataContext(withProtocolProbe(context.Background(), probe), metadata)
+		if err != nil || proxy == nil {
+			return "nothing (" + fmt.Sprint(err) + ")"
+		}
+		return proxy.Name()
+	}
+	stun, plain := stunBindingRequest(8), []byte("an ordinary datagram, not STUN")
+	modeSends := map[TunnelMode]string{Rule: "udp", Global: "GLOBAL", Direct: "DIRECT"}
+	modes := []TunnelMode{Rule, Global, Direct}
+
+	withRoutingTestTunnel(t, rules, C.ClashRouting{})
+	for _, mode := range modes {
+		SetMode(mode)
+		want := modeSends[mode]
+		if mode == Rule {
+			want = "REJECT"
+		}
+		if got := resolve(stun); got != want {
+			t.Errorf("among the rules alone, %s mode: STUN went to %s, want %s", mode, got, want)
+		}
+	}
+
+	withRoutingTestTunnel(t, rules, C.ClashRouting{EveryModeRules: []C.Rule{block}})
+	for _, mode := range modes {
+		SetMode(mode)
+		if got := resolve(stun); got != "REJECT" {
+			t.Errorf("in the every-mode rules too, %s mode: STUN went to %s, want REJECT", mode, got)
+		}
+		if got := resolve(plain); got != modeSends[mode] {
+			t.Errorf("in the every-mode rules too, %s mode: other UDP went to %s, want %s", mode, got, modeSends[mode])
+		}
 	}
 }

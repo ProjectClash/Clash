@@ -49,6 +49,8 @@ type Tailscale struct {
 	serverStarted bool
 
 	unregisterDNSResolver func()
+
+	login loginWatch
 }
 
 type TailscaleOption struct {
@@ -204,6 +206,7 @@ func (t *Tailscale) start() error {
 			t.setBackendInitialized(err)
 			return
 		}
+		go t.watchLogin()
 		go t.watchBackendState()
 	})
 	return t.startErr

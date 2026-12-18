@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"runtime/metrics"
 	"strings"
@@ -120,10 +121,11 @@ func TestAHeldConnectionStaysWithinItsBudget(t *testing.T) {
 	out, err := child.CombinedOutput()
 	var stacks, heap int64
 	var goroutines float64
+	var spliced int
 	found := false
 	for _, line := range strings.Split(string(out), "\n") {
 		if i := strings.Index(line, heldConnectionSampleLine); i >= 0 {
-			_, scanErr := fmt.Sscanf(line[i:], heldConnectionSampleLine+" stacks=%d heap=%d goroutines=%f", &stacks, &heap, &goroutines)
+			_, scanErr := fmt.Sscanf(line[i:], heldConnectionSampleLine+" stacks=%d heap=%d goroutines=%f spliced=%d", &stacks, &heap, &goroutines, &spliced)
 			found = scanErr == nil
 		}
 	}
@@ -132,8 +134,11 @@ func TestAHeldConnectionStaysWithinItsBudget(t *testing.T) {
 	}
 	t.Logf("a held connection keeps %d B of stacks (budget %d) and %d B of heap (budget %d), %.2f goroutines, both sides",
 		stacks, heldConnectionStacksBudget, heap, heldConnectionHeapBudget, goroutines)
-	if goroutines < 1.9 {
-		t.Fatalf("%.2f goroutines a connection at the sample, want 2: the flows were not all held", goroutines)
+	if goroutines < 0.9 {
+		t.Fatalf("%.2f goroutines a connection at the sample, want 1: the flows were not all held", goroutines)
+	}
+	if spliced != heldConnectionCount {
+		t.Fatalf("%d of the %d held connections are spliced at the sample: the bridge relays a bare TCP connection instead of handing it to the go stack's engine", spliced, heldConnectionCount)
 	}
 	if stacks > heldConnectionStacksBudget {
 		t.Errorf("a held connection keeps %d B of goroutine stacks, over its %d B budget: a goroutine that parks for the connection's life is parked deeper than it was -- the flow's preparation frame back under its relay (tunnel/clash_tcp_flow_cleanup.go) puts the forwarder at 16 KiB", stacks, heldConnectionStacksBudget)
@@ -250,6 +255,26 @@ func measureHeldConnections(t *testing.T) {
 	after := sampleHeldConnections()
 	stacks := (int64(after.stacks) - int64(before.stacks)) / heldConnectionCount
 	heap := (int64(after.heap) - int64(before.heap)) / heldConnectionCount
-	fmt.Printf("%s stacks=%d heap=%d goroutines=%.2f\n", heldConnectionSampleLine, stacks, heap,
-		float64(after.goroutines-before.goroutines)/heldConnectionCount)
+	fmt.Printf("%s stacks=%d heap=%d goroutines=%.2f spliced=%d\n", heldConnectionSampleLine, stacks, heap,
+		float64(after.goroutines-before.goroutines)/heldConnectionCount, heldConnectionsSpliced())
+}
+
+func heldConnectionsSpliced() int {
+	name := runtime.FuncForPC(reflect.ValueOf(spliceGoStack).Pointer()).Name() + "("
+	buffer := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buffer, true)
+		if n < len(buffer) {
+			buffer = buffer[:n]
+			break
+		}
+		buffer = make([]byte, 2*len(buffer))
+	}
+	spliced := 0
+	for _, goroutine := range strings.Split(string(buffer), "\n\n") {
+		if strings.Contains(goroutine, name) {
+			spliced++
+		}
+	}
+	return spliced
 }

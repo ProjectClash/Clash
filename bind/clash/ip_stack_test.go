@@ -311,3 +311,71 @@ func TestIPStackFollowConfigurationIsOfferedByName(t *testing.T) {
 		t.Fatalf("offer mode %q", got)
 	}
 }
+
+func TestFollowingTheConfigurationKeepsItsTunIPv6WhateverTheDeviceHasAtStart(t *testing.T) {
+	written := netip.MustParsePrefix("fd00:1234::1/126")
+	for _, tc := range []struct {
+		name     string
+		query    string
+		ipv6     bool
+		address  []netip.Prefix
+		preserve bool
+	}{
+		{"ipv6 on", "config", true, []netip.Prefix{written}, true},
+		{"ipv6 on, no address written", "config", true, nil, true},
+		{"ipv6 off is still no IPv6", "config", false, []netip.Prefix{written}, false},
+		{"IPv4 only overrides the file", "ipv4-only", true, []netip.Prefix{written}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, err := parseIPStackSettings(tc.query, "config")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := config.DefaultRawConfig()
+			raw.IPv6 = tc.ipv6
+			raw.Tun.Inet6Address = tc.address
+			applyIPStackSettings(raw, settings)
+			if raw.PreserveTunIPv6 != tc.preserve {
+				t.Fatalf("the address is kept past the device's own addresses = %v, want %v", raw.PreserveTunIPv6, tc.preserve)
+			}
+			if len(raw.Tun.Inet6Address) != len(tc.address) || (len(tc.address) == 1 && raw.Tun.Inet6Address[0] != written) {
+				t.Fatalf("tun.inet6-address = %v, want %v as written", raw.Tun.Inet6Address, tc.address)
+			}
+		})
+	}
+}
+
+func TestTheExtensionIsOfferedTheConfigurationsIPv6(t *testing.T) {
+	old := currentIPStackSettings()
+	defer setIPStackSettings(old)
+	if err := Setup(testOptions(t)); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := parseIPStackSettings("config", "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setIPStackSettings(snapshot)
+	for _, tc := range []struct {
+		name, head, want string
+	}{
+		{"ipv6 and the address written", "ipv6: true\ntun:\n  enable: true\n  inet6-address: [\"fd00:1234::1/126\"]\n", "fd00:1234::1/126"},
+		{"neither written", "tun:\n  enable: true\n", "fdfe:dcba:9876::1/126"},
+		{"ipv6 off", "ipv6: false\ntun:\n  enable: true\n  inet6-address: [\"fd00:1234::1/126\"]\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseConfigForIOS(tc.head+"rules: [\"MATCH,DIRECT\"]\n", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			offered := ""
+			for it := newTunOptions(&cfg.General.Tun).GetInet6Address(); it.HasNext(); {
+				prefix := it.Next()
+				offered += fmt.Sprintf("%s/%d", prefix.Address(), prefix.Prefix())
+			}
+			if offered != tc.want {
+				t.Fatalf("the Extension is offered %q, want %q", offered, tc.want)
+			}
+		})
+	}
+}

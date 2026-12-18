@@ -60,7 +60,9 @@ func applyIPStackSettings(raw *config.RawConfig, p ipStackSettings) {
 		}
 	}
 	switch p.tunIPv6Mode {
-	case "", ipStackFollowsConfiguration:
+	case "":
+	case ipStackFollowsConfiguration:
+		raw.PreserveTunIPv6 = raw.IPv6
 	case "disabled":
 		raw.PreserveTunIPv6 = false
 		raw.Tun.Inet6Address = nil

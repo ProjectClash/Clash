@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"syscall"
 
-	"github.com/sagernet/sing/common/bufio"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -17,13 +16,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func connect(privileged bool, controlFunc control.Func, destination netip.Addr) (net.Conn, error) {
+func listenPacket(privileged bool, controlFunc control.Func, destination netip.Addr) (net.PacketConn, error) {
 	var (
 		network string
 		fd      int
 		err     error
 	)
-	if destination.Is4() {
+	if !destination.Is6() {
 		network = "ip4"
 		if !privileged {
 			fd, err = unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, unix.IPPROTO_ICMP)
@@ -54,7 +53,7 @@ func connect(privileged bool, controlFunc control.Func, destination netip.Addr) 
 			return nil, err
 		}
 	}
-	if destination.Is4() && (runtime.GOOS == "linux" || runtime.GOOS == "android") {
+	if !destination.Is6() && (runtime.GOOS == "linux" || runtime.GOOS == "android") {
 		err = unix.SetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_RECVTTL, 1)
 		if err != nil {
 			return nil, E.Cause(err, "setsockopt()")
@@ -71,42 +70,25 @@ func connect(privileged bool, controlFunc control.Func, destination netip.Addr) 
 		}
 	}
 
-	var bindAddress netip.Addr
-	if !destination.Is6() {
-		bindAddress = netip.AddrFrom4([4]byte{})
-	} else {
-		bindAddress = netip.AddrFrom16([16]byte{})
+	bindAddress := netip.IPv4Unspecified()
+	if destination.Is6() {
+		bindAddress = netip.IPv6Unspecified()
 	}
-
 	err = unix.Bind(fd, M.AddrPortToSockaddr(netip.AddrPortFrom(bindAddress, 0)))
 	if err != nil {
 		return nil, err
 	}
 
-	useUnconnected := (runtime.GOOS == "darwin" && !privileged) ||
-		((runtime.GOOS == "linux" || runtime.GOOS == "android") && privileged)
-	if useUnconnected {
-		var packetConn net.PacketConn
-		packetConn, err = net.FilePacketConn(file)
+	packetConn, err := net.FilePacketConn(file)
+	if err != nil {
+		return nil, err
+	}
+	if privileged {
+		err = setICMPFilter(packetConn, destination.Is6())
 		if err != nil {
-			return nil, err
+			_ = packetConn.Close()
+			return nil, E.Cause(err, "set ICMP filter")
 		}
-		var writeTarget net.Addr
-		if privileged {
-			writeTarget = M.SocksaddrFrom(destination, 0).IPAddr()
-		} else {
-			writeTarget = M.SocksaddrFrom(destination, 0).UDPAddr()
-		}
-		return bufio.NewBindPacketConn(packetConn, writeTarget), nil
 	}
-	err = unix.Connect(fd, M.AddrPortToSockaddr(netip.AddrPortFrom(destination, 0)))
-	if err != nil {
-		return nil, err
-	}
-	var conn net.Conn
-	conn, err = net.FileConn(file)
-	if err != nil {
-		return nil, err
-	}
-	return conn, nil
+	return packetConn, nil
 }
