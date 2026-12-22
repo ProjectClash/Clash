@@ -10,7 +10,6 @@ import (
 	C "github.com/ProjectClash/Clash/constant"
 )
 
-
 type sessionUse struct {
 	mu         sync.Mutex
 	dialing    int
@@ -18,6 +17,7 @@ type sessionUse struct {
 	open       bool
 	userOpened bool
 	lastActive time.Time
+	idlePeriod time.Duration // optional per-outbound grace, including probes
 	node       *catalogNode
 }
 
@@ -25,6 +25,13 @@ func sessionUseFor(adapter ProxyAdapter) *sessionUse {
 	if node, ok := adapter.(*catalogNode); ok {
 		node.use.node = node
 		return &node.use
+	}
+	// Some outbounds also serve requests (e.g. DNS) outside this wrapper.
+	if mux, ok := adapter.(*SingMux); ok {
+		adapter = mux.ProxyAdapter
+	}
+	if owner, ok := adapter.(interface{ sessionUsage() *sessionUse }); ok {
+		return owner.sessionUsage()
 	}
 	return &sessionUse{}
 }
@@ -208,7 +215,7 @@ func ReleaseProbedSession(a C.ProxyAdapter) bool {
 		return false
 	}
 	return wrapped.use.release(wrapped.ProxyAdapter, resetter, func() bool {
-		return !wrapped.use.userOpened
+		return wrapped.use.idlePeriod == 0 && !wrapped.use.userOpened
 	})
 }
 
@@ -218,6 +225,9 @@ func ReleaseUserSessionIfIdle(a C.ProxyAdapter, now time.Time, idle time.Duratio
 		return false
 	}
 	return wrapped.use.release(wrapped.ProxyAdapter, resetter, func() bool {
+		if wrapped.use.idlePeriod > 0 {
+			idle = wrapped.use.idlePeriod
+		}
 		return now.Sub(wrapped.use.lastActive) >= idle
 	})
 }

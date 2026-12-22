@@ -34,23 +34,33 @@ import (
 
 type Tailscale struct {
 	*Base
-	server      *tsnet.Server
-	dnsResolver *dns.Resolver
-	option      TailscaleOption
-	ctx         context.Context
-	cancel      context.CancelFunc
-	startOnce   sync.Once
-	startErr    error
+	dnsResolver           *dns.Resolver
+	option                TailscaleOption
+	unregisterDNSResolver func()
+
+	use     sessionUse
+	mu      sync.Mutex
+	current *tailscaleSession
+	closing chan struct{}
+	closed  bool
+}
+
+// A tsnet.Server and its startup state are single-use. Keep DNS registration
+// and the outbound identity on the parent across idle shutdowns.
+type tailscaleSession struct {
+	*Tailscale
+	server    *tsnet.Server
+	ctx       context.Context
+	cancel    context.CancelFunc
+	startOnce sync.Once
+	startErr  error
 
 	backendInitOnce sync.Once
 	backendInitCh   chan struct{}
 	backendInitErr  error
 
 	serverStarted bool
-
-	unregisterDNSResolver func()
-
-	login loginWatch
+	login         loginWatch
 }
 
 type TailscaleOption struct {
@@ -63,6 +73,7 @@ type TailscaleOption struct {
 	Ephemeral  bool   `proxy:"ephemeral,omitempty"`
 	UDP        bool   `proxy:"udp,omitempty"`
 
+	IdleSessionTimeout     int    `proxy:"idle-session-timeout,omitempty"`
 	AcceptRoutes           *bool  `proxy:"accept-routes,omitempty"`
 	ExitNode               string `proxy:"exit-node,omitempty"`
 	ExitNodeAllowLANAccess *bool  `proxy:"exit-node-allow-lan-access,omitempty"`
@@ -114,6 +125,12 @@ func init() {
 }
 
 func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+	if option.IdleSessionTimeout < 0 || int64(option.IdleSessionTimeout) > (1<<63-1)/int64(time.Second) {
+		return nil, errors.New("invalid tailscale idle-session-timeout")
+	}
+	if option.Ephemeral && option.IdleSessionTimeout > 0 {
+		return nil, errors.New("tailscale idle-session-timeout requires a persistent node")
+	}
 	if _, err := buildTailscaleMaskedPrefs(option); err != nil {
 		return nil, err
 	}
@@ -129,7 +146,6 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 	if addr == "" {
 		addr = "tailscale"
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	outbound := &Tailscale{
 		Base: NewBase(BaseOption{
 			Name:         option.Name,
@@ -141,13 +157,21 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 			RoutingMark:  option.RoutingMark,
 			Prefer:       option.IPVersion,
 		}),
-		option:        option,
-		ctx:           ctx,
-		cancel:        cancel,
-		backendInitCh: make(chan struct{}),
+		option: option,
+		use:    sessionUse{idlePeriod: time.Duration(option.IdleSessionTimeout) * time.Second},
 	}
 	outbound.dialer = option.NewDialer(outbound.DialOptions())
-	outbound.server = &tsnet.Server{
+	dnsTransport := tailscaleDNSTransport{tailscale: outbound}
+	outbound.dnsResolver = dns.NewResolverFromClient(dnsTransport)
+	outbound.unregisterDNSResolver = dns.RegisterTailscaleDnsClient(option.Name, dnsTransport)
+	return outbound, nil
+}
+
+func (outbound *Tailscale) newSession() *tailscaleSession {
+	option := outbound.option
+	ctx, cancel := context.WithCancel(context.Background())
+	session := &tailscaleSession{Tailscale: outbound, ctx: ctx, cancel: cancel, backendInitCh: make(chan struct{})}
+	session.server = &tsnet.Server{
 		Dir:        option.StateDir,
 		Hostname:   option.Hostname,
 		AuthKey:    option.AuthKey,
@@ -185,13 +209,10 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 			log.Debugln("[Tailscale](%s) %s", option.Name, fmt.Sprintf(format, args...))
 		},
 	}
-	dnsTransport := tailscaleDNSTransport{tailscale: outbound}
-	outbound.dnsResolver = dns.NewResolverFromClient(dnsTransport)
-	outbound.unregisterDNSResolver = dns.RegisterTailscaleDnsClient(option.Name, dnsTransport)
-	return outbound, nil
+	return session
 }
 
-func (t *Tailscale) start() error {
+func (t *tailscaleSession) start() error {
 	t.startOnce.Do(func() {
 		if err := t.server.Start(); err != nil {
 			t.startErr = err
@@ -206,20 +227,21 @@ func (t *Tailscale) start() error {
 			t.setBackendInitialized(err)
 			return
 		}
+		t.login.pending.Store(true)
 		go t.watchLogin()
 		go t.watchBackendState()
 	})
 	return t.startErr
 }
 
-func (t *Tailscale) ensureStarted(ctx context.Context) error {
+func (t *tailscaleSession) ensureStarted(ctx context.Context) error {
 	if err := t.start(); err != nil {
 		return err
 	}
 	return t.waitBackendInitialized(ctx)
 }
 
-func (t *Tailscale) watchBackendState() {
+func (t *tailscaleSession) watchBackendState() {
 	lc, err := t.server.LocalClient()
 	if err != nil {
 		t.setBackendInitialized(err)
@@ -260,14 +282,14 @@ func (t *Tailscale) watchBackendState() {
 	}
 }
 
-func (t *Tailscale) setBackendInitialized(err error) {
+func (t *tailscaleSession) setBackendInitialized(err error) {
 	t.backendInitOnce.Do(func() {
 		t.backendInitErr = err
 		close(t.backendInitCh)
 	})
 }
 
-func (t *Tailscale) waitBackendInitialized(ctx context.Context) error {
+func (t *tailscaleSession) waitBackendInitialized(ctx context.Context) error {
 	select {
 	case <-t.backendInitCh:
 		return t.backendInitErr
@@ -278,7 +300,7 @@ func (t *Tailscale) waitBackendInitialized(ctx context.Context) error {
 	}
 }
 
-func (t *Tailscale) applyPrefs(ctx context.Context) error {
+func (t *tailscaleSession) applyPrefs(ctx context.Context) error {
 	mp, err := buildTailscaleMaskedPrefs(t.option)
 	if err != nil {
 		return err
@@ -294,7 +316,7 @@ func (t *Tailscale) applyPrefs(ctx context.Context) error {
 	return err
 }
 
-func (t *Tailscale) applyExitNodePrefs(ctx context.Context) error {
+func (t *tailscaleSession) applyExitNodePrefs(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
@@ -356,14 +378,15 @@ func tailscaleExitNodeNeedsStatus(option TailscaleOption) bool {
 }
 
 func (t *Tailscale) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
-	if err = t.ensureStarted(ctx); err != nil {
-		return nil, err
-	}
-	netStack, err := t.server.Netstack(ctx)
+	session, err := t.session(ctx)
 	if err != nil {
 		return nil, err
 	}
-	v4, v6 := t.server.TailscaleIPs()
+	netStack, err := session.server.Netstack(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v4, v6 := session.server.TailscaleIPs()
 	options := t.DialOptions()
 	options = append(options, dialer.WithResolver(t.dnsResolver))
 	options = append(options, dialer.WithNetDialer(dialer.NetDialerFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -393,18 +416,19 @@ func (t *Tailscale) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.
 }
 
 func (t *Tailscale) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_ C.PacketConn, err error) {
-	if err = t.ensureStarted(ctx); err != nil {
+	session, err := t.readySession(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err = t.ResolveUDP(ctx, metadata); err != nil {
 		return nil, err
 	}
-	v4, v6 := t.server.TailscaleIPs()
+	v4, v6 := session.server.TailscaleIPs()
 	src := v4
 	if metadata.DstIP.Is6() {
 		src = v6
 	}
-	pc, err := t.server.ListenPacket("udp", net.JoinHostPort(src.String(), "0"))
+	pc, err := session.server.ListenPacket("udp", net.JoinHostPort(src.String(), "0"))
 	if err != nil {
 		return nil, err
 	}
@@ -439,7 +463,10 @@ func (t tailscaleDNSTransport) ExchangeContext(ctx context.Context, msg *D.Msg) 
 	if len(msg.Question) == 0 {
 		return nil, errors.New("should have one question at least")
 	}
-	if err := t.tailscale.ensureStarted(ctx); err != nil {
+	// A resolver can be the only caller, outside the proxy's TCP/UDP wrapper.
+	defer t.tailscale.use.dial(ctx)()
+	session, err := t.tailscale.readySession(ctx)
+	if err != nil {
 		return nil, err
 	}
 	q := msg.Question[0]
@@ -447,7 +474,7 @@ func (t tailscaleDNSTransport) ExchangeContext(ctx context.Context, msg *D.Msg) 
 	if !ok {
 		return nil, fmt.Errorf("unsupported query type: %d", q.Qtype)
 	}
-	lc, err := t.tailscale.server.LocalClient()
+	lc, err := session.server.LocalClient()
 	if err != nil {
 		return nil, err
 	}
@@ -471,18 +498,4 @@ func (t *Tailscale) ProxyInfo() C.ProxyInfo {
 
 func (t *Tailscale) IsL3Protocol(metadata *C.Metadata) bool {
 	return true
-}
-
-func (t *Tailscale) Close() error {
-	t.cancel()
-	if t.unregisterDNSResolver != nil {
-		t.unregisterDNSResolver()
-	}
-	t.startOnce.Do(func() {
-		t.startErr = errors.New("tailscale outbound closed")
-	})
-	if t.server != nil && t.serverStarted { // tsnet.Server.Close() must not be called before or concurrently with Start.
-		return t.server.Close()
-	}
-	return nil
 }
