@@ -15,10 +15,10 @@ import (
 	"github.com/metacubex/tailscale/ipn"
 )
 
-
 type loginWatch struct {
-	link atomic.Pointer[string]
-	retry time.Duration
+	link    atomic.Pointer[string]
+	pending atomic.Bool
+	retry   time.Duration
 	recheck time.Duration
 }
 
@@ -35,7 +35,7 @@ type loginBus interface {
 
 type loginStatus func(ctx context.Context) (state string, authURL string, err error)
 
-func (t *Tailscale) watchLogin() {
+func (t *tailscaleSession) watchLogin() {
 	shared, err := t.server.LocalClient()
 	if err != nil {
 		return
@@ -119,6 +119,7 @@ func (w *loginWatch) follow(ctx context.Context, control string, bus loginBus, s
 		if unsettled = err != nil; unsettled {
 			return
 		}
+		w.pending.Store(state == ipn.NeedsLogin.String() || state == ipn.NeedsMachineAuth.String())
 		if link, ok := loginLink(control, state, authURL); ok {
 			w.link.Store(&link)
 		} else {
@@ -189,7 +190,14 @@ func loginLink(control, state, authURL string) (string, bool) {
 	return "", false
 }
 
-func (t *Tailscale) ClashLoginURL() string { return t.login.URL() }
+func (t *Tailscale) ClashLoginURL() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.current == nil {
+		return ""
+	}
+	return t.current.login.URL()
+}
 
 func (t *Tailscale) MarshalJSON() ([]byte, error) {
 	link := t.ClashLoginURL()
