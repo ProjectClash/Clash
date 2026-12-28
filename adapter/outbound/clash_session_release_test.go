@@ -254,3 +254,27 @@ func TestADeclinedReleaseLeavesTheNodeReleasable(t *testing.T) {
 		t.Fatalf("the sweep after a declined release did not release the node (released %d)", released.Load())
 	}
 }
+
+func TestHysteria2SleepWithoutWake(t *testing.T) {
+	const idle = 30 * time.Second
+	check := &hysteria2ResumeCheck{idle: idle}
+	for _, tc := range []struct {
+		name          string
+		wall, elapsed time.Duration
+		want          bool
+	}{
+		{"awake", time.Hour, time.Hour, false},
+		{"short sleep", time.Minute, idle + time.Nanosecond, false},
+		{"slept one idle period", time.Minute, idle, true},
+		{"long sleep", time.Hour, time.Second, true},
+		{"clock moved back", -time.Hour, time.Second, false},
+		{"fresh session", time.Second, time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			last := time.Now().UnixNano()
+			if got := check.expired(last, last+int64(tc.wall), tc.elapsed); got != tc.want {
+				t.Fatalf("expired = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

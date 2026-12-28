@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,6 +32,44 @@ func TestAHysteria2ResetDropsItsClientAndTheNextDialBuildsAnother(t *testing.T) 
 	}
 	if builds != 2 {
 		t.Fatalf("builds=%d, want the client rebuilt after the reset", builds)
+	}
+}
+
+func TestConcurrentHysteria2DialsAfterWakeRebuildOnce(t *testing.T) {
+	var builds atomic.Int32
+	h := &Hysteria2{
+		Base: NewBase(BaseOption{Type: C.Hysteria2}),
+		buildClient: func() (*hysteria2.Client, error) {
+			builds.Add(1)
+			return nil, errors.New("no server in a unit test")
+		},
+	}
+	node := NewAutoCloseProxyAdapter(h)
+	ctx := context.Background()
+	_, _ = node.DialContext(ctx, &C.Metadata{})
+	use := node.(*autoCloseProxyAdapter).use
+	use.mu.Lock()
+	use.lastActive = time.Now().Add(-time.Hour)
+	use.mu.Unlock()
+	SetHysteria2ResumeIdle(30 * time.Second)
+	defer SetHysteria2ResumeIdle(0)
+	MarkHysteria2Wake()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = node.DialContext(ctx, &C.Metadata{})
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = node.ListenPacketContext(ctx, &C.Metadata{DstIP: netip.MustParseAddr("127.0.0.1")})
+		}()
+	}
+	wg.Wait()
+	if got := builds.Load(); got != 2 {
+		t.Fatalf("client built %d times, want once before wake and once after", got)
 	}
 }
 

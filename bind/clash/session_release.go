@@ -63,6 +63,9 @@ func runSessionSweep(ctx context.Context, interval, idle time.Duration, quiet *q
 
 func (s *BoxService) startSessionSweepLocked() {
 	s.stopSessionSweepLocked()
+	if currentRuntimeProfile().inheritsIOSPacketTunnelBehavior() {
+		outbound.SetHysteria2ResumeIdle(sessionIdlePeriod)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.sessionSweepCancel = cancel
 	var quiet *quietRelease
@@ -73,6 +76,7 @@ func (s *BoxService) startSessionSweepLocked() {
 }
 
 func (s *BoxService) stopSessionSweepLocked() {
+	outbound.SetHysteria2ResumeIdle(0)
 	if s.sessionSweepCancel != nil {
 		s.sessionSweepCancel()
 		s.sessionSweepCancel = nil

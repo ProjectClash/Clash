@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	N "github.com/ProjectClash/Clash/common/net"
@@ -10,6 +11,45 @@ import (
 	C "github.com/ProjectClash/Clash/constant"
 )
 
+// The tunnel can resume before its next idle sweep. Check on the first
+// dial so Wake does not have to walk the proxy list or close live streams.
+type hysteria2ResumeCheck struct {
+	idle   time.Duration
+	cutoff atomic.Int64
+}
+
+var hysteria2Resume atomic.Pointer[hysteria2ResumeCheck]
+
+// SetHysteria2ResumeIdle enables the check for the lifetime of a mobile
+// tunnel. Passing zero also discards any wake from the previous tunnel.
+func SetHysteria2ResumeIdle(idle time.Duration) {
+	if idle <= 0 {
+		hysteria2Resume.Store(nil)
+		return
+	}
+	hysteria2Resume.Store(&hysteria2ResumeCheck{idle: idle})
+}
+
+// MarkHysteria2Wake records which sessions were already idle at wake.
+func MarkHysteria2Wake() {
+	if check := hysteria2Resume.Load(); check != nil {
+		check.cutoff.Store(time.Now().Add(-check.idle).UnixNano())
+	}
+}
+
+func (check *hysteria2ResumeCheck) expired(last, now int64, elapsed time.Duration) bool {
+	wall := time.Duration(now - last)
+	if wall < check.idle {
+		return false
+	}
+	if cutoff := check.cutoff.Load(); cutoff != 0 && last <= cutoff && cutoff < now {
+		return true
+	}
+	// The monotonic clock can stop during sleep. If Wake was missed,
+	// look for a full idle period of missing time. A forward clock
+	// adjustment can produce the same gap.
+	return wall-elapsed >= check.idle
+}
 
 type sessionUse struct {
 	mu         sync.Mutex
@@ -36,14 +76,27 @@ func (u *sessionUse) mayBeIdle() {
 }
 
 func (u *sessionUse) dial(ctx context.Context) func() {
+	return u.dialOn(ctx, nil)
+}
+
+func (u *sessionUse) dialOn(ctx context.Context, p *autoCloseProxyAdapter) func() {
 	probe := dialer.DialKindOf(ctx) == dialer.DialKindProbe
 	u.mu.Lock()
+	// Check before this dial refreshes lastActive. The sweep and concurrent
+	// TCP and UDP callers all use this same lock and the same release guards.
+	now := time.Now()
+	if check := hysteria2Resume.Load(); check != nil && u.open && p != nil && p.Type() == C.Hysteria2 &&
+		check.expired(u.lastActive.UnixNano(), now.UnixNano(), now.Sub(u.lastActive)) {
+		if _, resetter, ok := releasable(p); ok {
+			u.releaseLocked(p.ProxyAdapter, resetter)
+		}
+	}
 	u.dialing++
 	u.open = true
 	if !probe {
 		u.userOpened = true
 	}
-	u.lastActive = time.Now()
+	u.lastActive = now
 	u.mu.Unlock()
 	return func() {
 		u.mu.Lock()
@@ -58,7 +111,7 @@ func (p *autoCloseProxyAdapter) dialing(ctx context.Context) func() {
 	if dials, ok := ctx.Value(probeDialsKey{}).(*probeDials); ok {
 		dials.note(p)
 	}
-	return p.use.dial(ctx)
+	return p.use.dialOn(ctx, p)
 }
 
 type probeDialsKey struct{}
@@ -164,15 +217,17 @@ func (u *sessionUse) inUse() bool {
 }
 
 func (u *sessionUse) release(node C.ProxyAdapter, resetter NetworkResetter, allowed func() bool) bool {
-	released := u.releaseLocked(node, resetter, allowed)
-	u.mayBeIdle()
-	return released
-}
-
-func (u *sessionUse) releaseLocked(node C.ProxyAdapter, resetter NetworkResetter, allowed func() bool) bool {
+	defer u.mayBeIdle()
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if !u.open || u.dialing > 0 || u.conns > 0 || !allowed() {
+	if !allowed() {
+		return false
+	}
+	return u.releaseLocked(node, resetter)
+}
+
+func (u *sessionUse) releaseLocked(node C.ProxyAdapter, resetter NetworkResetter) bool {
+	if !u.open || u.dialing > 0 || u.conns > 0 {
 		return false
 	}
 	if releaser, ok := node.(SessionReleaser); ok {
