@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ProjectClash/Clash/adapter/outbound"
 	"github.com/ProjectClash/Clash/component/pause"
 	"github.com/ProjectClash/Clash/component/profile/cachefile"
 	"github.com/ProjectClash/Clash/component/resolver"
@@ -946,6 +947,7 @@ func (s *BoxService) armEndPauseTimer() {
 
 func (s *BoxService) Wake() {
 	s.wakeCount.Add(1)
+	outbound.MarkHysteria2Wake()
 	pause.DeviceWake()
 	resolver.ResetConnection()
 }
